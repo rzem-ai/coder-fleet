@@ -17,6 +17,7 @@ import { MoveRefused, moveCard, moveTargets, nextQueue, orderNext } from "./move
 import { type Env, privateStateDir } from "./paths.ts";
 import { testRuns } from "./releases.ts";
 import { selfCommand } from "./self.ts";
+import { remoteOf } from "./storage-remote.ts";
 
 // The board's web UI: a small JSON API over the board's own functions, and
 // the built Vue bundle under web/dist. It listens on the loopback address and
@@ -440,6 +441,14 @@ const RETIRE_WAIT_MS = 5_000;
 export function startWebUI(cwd: string, holder: number, env: Env = process.env): WebStart {
 	if (!Number.isInteger(holder) || holder <= 0 || !alive(holder)) throw new Error(`No running process ${holder} to hold the web UI open`);
 	const board = requireBoard(cwd, env);
+	// The web UI's server opens a board by its directory on this machine, so
+	// for a board on a boards host it would show this machine's disk instead.
+	const host = remoteOf(board.store);
+	if (host) {
+		throw new Error(
+			`The board ${board.config.prefix} is on the boards host ${host.host} (${host.url}), and the web UI for a board on a host arrives with CF-51.4, so it was not started here. Open the web UI on ${host.host} itself for now.`,
+		);
+	}
 	const want = webConfig(board.config, board.store.location.config);
 	const { state, lock } = webStatePaths(board.config.prefix, env);
 	const what = `The web UI of ${board.config.prefix}`;

@@ -9,6 +9,9 @@
 //   focus           the checkout's focus, or null: the card a spawn with no
 //                   Board-Item: line is bound to
 //   web             the web UI's address while it runs for this board, or null
+//   remote          for a board on a boards host, the host's name, whether
+//                   it could be reached, and the age of the last copy shown
+//                   (lastCopy, such as "12m") when it could not; else null
 //
 // It never fails for want of a board: a repo without one answers
 // board: false, so the lines can say there is nothing to show.
@@ -19,6 +22,8 @@ import { focusBase, readFocus } from "../focus.ts";
 import { alive } from "../lock.ts";
 import { takeNext } from "../moves.ts";
 import { type Env, privateStateDir } from "../paths.ts";
+import { boardsStore } from "../storage.ts";
+import { type RemoteClient, RemoteUnreachable, remoteOf, shortAge } from "../storage-remote.ts";
 import { readWebState, webUrl } from "../web.ts";
 import { join } from "node:path";
 
@@ -28,6 +33,7 @@ export interface StatusLinesFacts {
 	blockedByHuman: number;
 	focus: string | null;
 	web: string | null;
+	remote: { host: string; unreachable: boolean; lastCopy: string | null } | null;
 }
 
 // The running web UI's address for the board with this prefix, read without
@@ -39,16 +45,32 @@ function runningWeb(prefix: string, env: Env): string | null {
 	return s && s.error === undefined && s.port > 0 && alive(s.pid) ? webUrl(s.port) : null;
 }
 
+function remoteFacts(client: RemoteClient | null): StatusLinesFacts["remote"] {
+	if (!client) return null;
+	const s = client.state();
+	return { host: s.host, unreachable: s.unreachable, lastCopy: s.lastCopyMs === null ? null : shortAge(s.lastCopyMs) };
+}
+
 export function statusLinesFacts(cwd: string, env: Env = process.env): StatusLinesFacts {
 	const focus = readFocus(focusBase(cwd, env), env);
-	const board = openBoard(cwd, env);
-	if (!board) return { board: false, next: null, blockedByHuman: 0, focus, web: null };
+	let board: ReturnType<typeof openBoard>;
+	try {
+		board = openBoard(cwd, env);
+	} catch (e) {
+		// A boards host down, with no last copy to find the board in.
+		if (!(e instanceof RemoteUnreachable)) throw e;
+		return { board: false, next: null, blockedByHuman: 0, focus, web: null, remote: remoteFacts(remoteOf(boardsStore(env))) };
+	}
+	if (!board) return { board: false, next: null, blockedByHuman: 0, focus, web: null, remote: null };
+	const host = remoteOf(board.store);
 	return {
 		board: true,
 		next: takeNext(board)?.id ?? null,
 		blockedByHuman: listCards(board).filter((f) => f.card.column === "Blocked by Human").length,
 		focus,
-		web: runningWeb(board.config.prefix, env),
+		// The web UI runs on this machine only for a board on it.
+		web: host ? null : runningWeb(board.config.prefix, env),
+		remote: remoteFacts(host),
 	};
 }
 
