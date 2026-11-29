@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { createBoard } from "../src/board.ts";
-import { cardPath, createCard, readCard } from "../src/cards.ts";
+import { createCard, readCard } from "../src/cards.ts";
+import { cardPath } from "../src/storage-local.ts";
 import { checklist, editItem, tickItem, untickItem } from "../src/checklists.ts";
 import { readEvents } from "../src/events.ts";
 import { readConfig, writeConfig } from "../src/config.ts";

@@ -36,12 +36,51 @@ const FS_ALLOWED: Record<string, string> = {
 	"fleet/status-lines.ts": "the web UI's state file, in the state directory",
 };
 
-// A filesystem call: an fs import, or Bun's own file I/O.
+// Filesystem use: an fs import, or Bun's own file I/O.
 const FS = /from\s+["'](?:node:)?fs(?:\/promises)?["']|require\(\s*["'](?:node:)?fs|\bBun\.(?:file|write)\s*\(/;
 
 // A way to a board's directory: its local layout, the paths built from it,
-// or the boards root itself.
-const LAYOUT = /\.paths\b|\bboardPaths\b|\bLAYOUT\b|\bboardsRoot\b/;
+// or the boards root itself. Refused anywhere outside the storage module.
+const LAYOUT = /\.paths\b|\bboardPaths\b|\bLAYOUT\b|\bboardsRoot\b|\bcardPath\b/;
+
+// Where a board's parts are, as strings for messages: refused as an argument
+// to a filesystem call, directly or through a variable set from one.
+const WHERE = /\blocation\b|\blogPath\b|\bcardPath\b/;
+
+// The file's code, its whole-line comments left out.
+function code(text: string): string[] {
+	return text.split("\n").filter((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l));
+}
+
+// The names a file's code calls the filesystem by: what it imports from fs,
+// the lock module's file writers, and Bun's file I/O.
+function fsCall(lines: string[]): RegExp {
+	const names = ["writeAtomic", "withLock"];
+	for (const m of lines.join("\n").matchAll(/import\s*\{([^}]*)\}\s*from\s*["'](?:node:)?fs(?:\/promises)?["']/g)) {
+		names.push(...(m[1] ?? "").split(",").map((s) => s.trim().split(/\s+as\s+/).at(-1) ?? "").filter(Boolean));
+	}
+	return new RegExp(`\\b(?:${names.join("|")})\\s*\\(|\\bBun\\.(?:file|write)\\s*\\(|\\bfs\\.\\w+\\s*\\(`);
+}
+
+function violations(files: { name: string; text: string }[]): string[] {
+	const out: string[] = [];
+	for (const { name, text } of files) {
+		if (STORAGE.includes(name)) continue;
+		const lines = code(text);
+		const usesFs = lines.some((l) => FS.test(l));
+		if (usesFs && !(name in FS_ALLOWED)) out.push(`${name}: touches the filesystem and is not in FS_ALLOWED`);
+		for (const l of lines) if (LAYOUT.test(l)) out.push(`${name}: reaches a board's layout: ${l.trim()}`);
+		if (!usesFs) continue;
+		const tainted = lines.flatMap((l) => {
+			const m = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=(.*)$/.exec(l);
+			return m?.[1] && WHERE.test(m[2] ?? "") ? [m[1]] : [];
+		});
+		const where = tainted.length ? new RegExp(`${WHERE.source}|\\b(?:${tainted.join("|")})\\b`) : WHERE;
+		const call = fsCall(lines);
+		for (const l of lines) if (call.test(l) && where.test(l)) out.push(`${name}: a filesystem call on a board's location: ${l.trim()}`);
+	}
+	return out;
+}
 
 function sources(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
@@ -51,25 +90,23 @@ function sources(dir: string): string[] {
 	});
 }
 
-// The file's code, its whole-line comments left out.
-function code(file: string): string[] {
-	return readFileSync(join(SRC, file), "utf8")
-		.split("\n")
-		.filter((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l));
-}
+const files = () => sources(SRC).map((name) => ({ name, text: readFileSync(join(SRC, name), "utf8") }));
 
 describe("the storage boundary", () => {
-	const outside = sources(SRC).filter((f) => !STORAGE.includes(f));
-
 	it("keeps every filesystem call on a board's directory inside the storage module", () => {
 		for (const f of STORAGE) expect(sources(SRC)).toContain(f);
-		const unlisted = outside.filter((f) => code(f).some((l) => FS.test(l)) && !(f in FS_ALLOWED));
-		expect(unlisted).toEqual([]);
-		const reaching = outside.flatMap((f) =>
-			code(f)
-				.filter((l) => LAYOUT.test(l))
-				.map((l) => `${f}: ${l.trim()}`),
-		);
-		expect(reaching).toEqual([]);
+		expect(violations(files())).toEqual([]);
+	});
+
+	it("refuses a direct read of a board's file in a file allowed the filesystem, by logPath or by location", () => {
+		const web = readFileSync(join(SRC, "web.ts"), "utf8");
+		const now = /\t+const text = board\.store\.readRunLog\(log\[1\] \?\? ""\);\n\t+if \(text === null\)/;
+		expect(web).toMatch(now);
+		const restore = (path: string) =>
+			web.replace(now, `\t\t\t\tconst path = ${path};\n\t\t\t\tif (!existsSync(path))`).replace("return new Response(text, {", 'return new Response(readFileSync(path, "utf8"), {');
+		for (const path of ['logPath(board, log[1] ?? "")', 'join(board.store.location.testRuns, `${log[1]}.log`)']) {
+			const found = violations([{ name: "web.ts", text: restore(path) }]);
+			expect(found.some((v) => v.includes("existsSync(path)"))).toBe(true);
+		}
 	});
 });

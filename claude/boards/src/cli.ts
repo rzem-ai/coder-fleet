@@ -13,7 +13,7 @@ import { COLUMNS } from "./columns.ts";
 import { addDependency, dependenciesDone, dependenciesOf, removeDependency } from "./dependencies.ts";
 import { cardHistory } from "./events.ts";
 import { moveCard, takeNext } from "./moves.ts";
-import { logPath, testRuns } from "./releases.ts";
+import { testRuns } from "./releases.ts";
 import { resolveBoard } from "./resolve.ts";
 import { serveMcp } from "./mcp.ts";
 import { testRunner } from "./test-runner.ts";
@@ -286,7 +286,7 @@ export async function main(argv: string[]): Promise<number> {
 			if (!run || !/^[A-Za-z0-9-]+$/.test(run)) throw new Error("run-log needs a run id, as `runs` prints it");
 			const board = requireBoard(cwd, process.env);
 			const text = board.store.readRunLog(run);
-			if (text === null) throw new Error(`No log for run ${run}: ${logPath(board, run)} does not exist`);
+			if (text === null) throw new Error(`No log for run ${run}: ${join(board.store.location.testRuns, `${run}.log`)} does not exist`);
 			process.stdout.write(text);
 			return 0;
 		}

@@ -2,7 +2,7 @@ import type { Board } from "./board.ts";
 import type { Source } from "./events.ts";
 import { localStore, type WriteOptions } from "./storage-local.ts";
 
-export { cardPath, type WriteOptions } from "./storage-local.ts";
+export type { WriteOptions } from "./storage-local.ts";
 
 // A card is one markdown file, cards/<ID>.md: YAML frontmatter between two
 // --- lines, then the markdown body. The frontmatter always carries id and

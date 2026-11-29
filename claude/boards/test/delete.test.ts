@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { createBoard } from "../src/board.ts";
-import { cardPath, createCard, deleteCard } from "../src/cards.ts";
+import { createCard, deleteCard } from "../src/cards.ts";
+import { cardPath } from "../src/storage-local.ts";
 import { readEvents } from "../src/events.ts";
 import { World } from "./fixtures.ts";
 

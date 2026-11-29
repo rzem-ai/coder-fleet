@@ -93,9 +93,11 @@ export function releaseTest(board: Board, gitDir: string, commit: string, env: E
 	return shown.ok ? suiteLine(shown.out.toString()) : null;
 }
 
-// Where a run's log is, as the trail, the CLI and the session name it. Read
-// and written only through the board's store.
-export function logPath(board: Board, release: string): string {
+// Where a run's log is, as the trail, `runs` and the session name it: a
+// string for messages, never opened. The log is read and written only
+// through the board's store, and test/storage-boundary.test.ts refuses this
+// next to a filesystem call.
+function logPath(board: Board, release: string): string {
 	return join(board.store.location.testRuns, `${release}.log`);
 }
 
