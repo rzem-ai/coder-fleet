@@ -60,6 +60,18 @@ describe("the lines under the prompt match the design", () => {
 		]);
 	});
 
+	// CF-51.3 review round 1: a refused boards host setting is said, and why.
+	it("says the boards host setting is refused, and why", () => {
+		const rest = DESIGN.find((s) => s.name === "no agents");
+		if (!rest) throw new Error("no rest state");
+		const refused = buildLines({ ...rest.view, board: { board: false, next: null, blockedByHuman: 0, web: null, remote: { refused: true, reason: "token can be read or written by group or others" } } });
+		expect(runs(refused.line2)).toEqual([
+			["· no agents working", "f2"],
+			["  ·  boards host setting refused: token can be read or written by group or others", "red"],
+		]);
+		expect(refused.button).toBe(false);
+	});
+
 	it("draws no button and no board figures in a repo without a board", () => {
 		const rest = DESIGN.find((s) => s.name === "no agents");
 		if (!rest) throw new Error("no rest state");

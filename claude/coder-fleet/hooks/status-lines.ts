@@ -247,6 +247,7 @@ const cardLink = (board: BoardFacts | null, id: string) => (board?.web ? `${boar
 function remoteSegs(board: BoardFacts | null, between = "  ·  "): Seg[] {
 	const r = board?.remote;
 	if (!r) return [];
+	if ("refused" in r) return [{ text: `${between}boards host setting refused: ${clean(r.reason)}`, color: C.red }];
 	const host = clean(r.host);
 	if (!r.unreachable) return [{ text: `${between}on ${host}`, color: C.fg2 }];
 	return [{ text: `${between}${host} unreachable${r.lastCopy ? `, last copy ${clean(r.lastCopy)} old` : ""}`, color: C.yellow }];

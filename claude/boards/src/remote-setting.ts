@@ -1,5 +1,5 @@
 import { closeSync, fchmodSync, lstatSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, unlinkSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { type Env, remoteConfigDir } from "./paths.ts";
 import { checkPrivate, type Lstat, privateDir } from "./private-files.ts";
 import { DEFAULT_PORT } from "./service-protocol.ts";
@@ -16,7 +16,16 @@ import { DEFAULT_PORT } from "./service-protocol.ts";
 // The token is read from that file alone, never from the command line or the
 // environment, and no message, log or cache ever carries it.
 
-export class RemoteRefused extends Error {}
+// `reason` is the refusal in a few words, for the lines under the prompt; it
+// names a file by its name alone and never carries what a file holds.
+export class RemoteRefused extends Error {
+	constructor(
+		message: string,
+		readonly reason: string = "the boards host setting is refused",
+	) {
+		super(message);
+	}
+}
 
 export interface RemoteSetting {
 	url: string; // http(s)://host:port, no path, query, user or fragment
@@ -25,7 +34,10 @@ export interface RemoteSetting {
 }
 
 function refuse(path: string, why: string): never {
-	throw new RemoteRefused(`${path} ${why}, so the boards host setting is not used and no board is reached. Remove it and run \`boards remote set <url>\` again in your own terminal.`);
+	throw new RemoteRefused(
+		`${path} ${why}, so the boards host setting is not used and no board is reached. Remove it and run \`boards remote set <url>\` again in your own terminal.`,
+		`${basename(path)} ${why}`,
+	);
 }
 
 export function urlPath(env: Env = process.env): string {
@@ -62,18 +74,30 @@ export function normaliseUrl(input: string): { url: string; host: string } {
 	return { url: `${u.protocol}//${u.hostname}:${port}`, host: u.hostname };
 }
 
-// The setting, or null when none is set. Throws RemoteRefused when it is
-// there and fails a check, or holds something no setup wrote.
+// The setting, or null when none is set: no setting directory, or a real one
+// with no `url` in it (a half-removed setting). Throws RemoteRefused when it
+// is there and fails a check, or holds something no setup wrote; a setting
+// path that is a file or a symlink in place of the directory is refused, not
+// read as no setting.
 export function readRemoteSetting(env: Env = process.env, lstat: Lstat = lstatSync): RemoteSetting | null {
+	const dir = remoteConfigDir(env);
 	const url = urlPath(env);
 	try {
 		lstat(url);
 	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") return null;
-		throw e;
+		const code = (e as NodeJS.ErrnoException).code;
+		if (code !== "ENOENT" && code !== "ENOTDIR") throw e;
+		try {
+			const st = lstat(dir);
+			if (!st.isDirectory() || st.isSymbolicLink()) checkPrivate(dir, "directory", refuse, lstat);
+		} catch (d) {
+			if ((d as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw d;
+		}
+		return null;
 	}
 	const token = remoteTokenPath(env);
-	checkPrivate(remoteConfigDir(env), "directory", refuse, lstat);
+	checkPrivate(dir, "directory", refuse, lstat);
 	checkPrivate(url, "file", refuse, lstat);
 	try {
 		checkPrivate(token, "file", refuse, lstat);

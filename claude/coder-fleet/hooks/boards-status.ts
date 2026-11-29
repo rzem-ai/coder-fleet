@@ -245,7 +245,11 @@ async function refreshIdent($: EngineInterface): Promise<void> {
 // is the shape it should be: a short host name and an age like "12m".
 function remoteOf(v: unknown): Board["remote"] {
 	if (!v || typeof v !== "object") return null;
-	const r = v as { host?: unknown; unreachable?: unknown; lastCopy?: unknown };
+	const r = v as { host?: unknown; unreachable?: unknown; lastCopy?: unknown; refused?: unknown; reason?: unknown };
+	if (r.refused === true) {
+		const reason = typeof r.reason === "string" ? r.reason.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").slice(0, 120) : "";
+		return { refused: true, reason: reason || "the boards host setting is refused" };
+	}
 	if (typeof r.host !== "string" || !/^[A-Za-z0-9.:[\]_-]{1,64}$/.test(r.host)) return null;
 	const lastCopy = typeof r.lastCopy === "string" && /^[0-9]{1,4}[smhd]$/.test(r.lastCopy) ? r.lastCopy : null;
 	return { host: r.host, unreachable: r.unreachable === true, lastCopy };

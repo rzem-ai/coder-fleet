@@ -11,7 +11,10 @@
 //   web             the web UI's address while it runs for this board, or null
 //   remote          for a board on a boards host, the host's name, whether
 //                   it could be reached, and the age of the last copy shown
-//                   (lastCopy, such as "12m") when it could not; else null
+//                   (lastCopy, such as "12m") when it could not; or, when
+//                   the boards host setting or the token is refused,
+//                   { refused: true, reason } with the reason in a few
+//                   words; else null
 //
 // It never fails for want of a board: a repo without one answers
 // board: false, so the lines can say there is nothing to show.
@@ -22,6 +25,7 @@ import { focusBase, readFocus } from "../focus.ts";
 import { alive } from "../lock.ts";
 import { takeNext } from "../moves.ts";
 import { type Env, privateStateDir } from "../paths.ts";
+import { RemoteRefused } from "../remote-setting.ts";
 import { boardsStore } from "../storage.ts";
 import { type RemoteClient, RemoteUnreachable, remoteOf, shortAge } from "../storage-remote.ts";
 import { readWebState, webUrl } from "../web.ts";
@@ -33,7 +37,7 @@ export interface StatusLinesFacts {
 	blockedByHuman: number;
 	focus: string | null;
 	web: string | null;
-	remote: { host: string; unreachable: boolean; lastCopy: string | null } | null;
+	remote: { host: string; unreachable: boolean; lastCopy: string | null } | { refused: true; reason: string } | null;
 }
 
 // The running web UI's address for the board with this prefix, read without
@@ -53,6 +57,17 @@ function remoteFacts(client: RemoteClient | null): StatusLinesFacts["remote"] {
 
 export function statusLinesFacts(cwd: string, env: Env = process.env): StatusLinesFacts {
 	const focus = readFocus(focusBase(cwd, env), env);
+	try {
+		return boardFacts(cwd, env, focus);
+	} catch (e) {
+		// A boards host setting that is refused, or a host that refused the
+		// token: said as a fact, in a few words that carry no token.
+		if (!(e instanceof RemoteRefused)) throw e;
+		return { board: false, next: null, blockedByHuman: 0, focus, web: null, remote: { refused: true, reason: e.reason } };
+	}
+}
+
+function boardFacts(cwd: string, env: Env, focus: string | null): StatusLinesFacts {
 	let board: ReturnType<typeof openBoard>;
 	try {
 		board = openBoard(cwd, env);
