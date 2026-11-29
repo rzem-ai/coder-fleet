@@ -20,6 +20,7 @@ import { testRunner } from "./test-runner.ts";
 import { DIST, pageBuilt, startWebUI, webMessage } from "./web.ts";
 import { webServer } from "./web-server.ts";
 import { restoreCallerCwd } from "./self.ts";
+import { lastCopyNotice, remoteOf } from "./storage-remote.ts";
 
 const USAGE = `Usage: ${CLI_COMMAND} <command>, from inside the repo
 
@@ -59,6 +60,12 @@ const USAGE = `Usage: ${CLI_COMMAND} <command>, from inside the repo
   host setup [--port <port>]
                        on macOS, make this machine the board host: the token,
                        and a launchd agent that runs serve from login
+  remote set <url>     make every board this machine reaches the boards
+                       host's; reads the host's token from a hidden prompt,
+                       or from stdin, never the command line
+  remote status        print the boards host, whether it answers, and the
+                       age of the last copy kept here
+  remote clear         go back to this machine's own boards
 `;
 
 // Every command the CLI runs. A word not here is an unknown command, whatever
@@ -90,6 +97,7 @@ export const COMMANDS = [
 	"mcp",
 	"serve",
 	"host",
+	"remote",
 	"test-runner",
 	"web-server",
 	"fleet",
@@ -148,7 +156,9 @@ export async function main(argv: string[]): Promise<number> {
 			if (res.shadowed) console.log(`shadowed: ${res.shadowed}`);
 			if (!res.found) throw new NoBoardError(noBoardMessage(res));
 			console.log(`prefix: ${res.found.config.prefix}`);
-			console.log(`dir: ${res.found.store.location.dir}`);
+			const host = remoteOf(res.found.store);
+			if (host) console.log(`host: ${host.host} (${host.url})`);
+			console.log(`dir: ${res.found.store.location.dir}${host ? `, on ${host.host}` : ""}`);
 			return 0;
 		}
 		case "new": {
@@ -319,6 +329,10 @@ export async function main(argv: string[]): Promise<number> {
 			const { hostMain } = await import("./host.ts");
 			return hostMain(rest, process.env);
 		}
+		case "remote": {
+			const { remoteMain } = await import("./remote-cli.ts");
+			return remoteMain(rest, process.env);
+		}
 		case "test-runner":
 			return testRunner(rest);
 		case "web-server":
@@ -334,14 +348,20 @@ export async function main(argv: string[]): Promise<number> {
 	}
 }
 
-// Runs one command line and exits with its status.
+// Runs one command line and exits with its status. When a read was answered
+// from the last copy of a boards host's board, because the host could not be
+// reached, it says so last, with the copy's age, on stderr, so the output
+// itself stays as scripts read it.
 export async function runCli(argv: string[]): Promise<never> {
+	let code = 1;
 	try {
-		process.exit(await main(argv));
+		code = await main(argv);
 	} catch (e) {
 		process.stderr.write(`${(e as Error).message}\n`);
-		process.exit(1);
 	}
+	const notice = lastCopyNotice();
+	if (notice) process.stderr.write(`${notice}\n`);
+	process.exit(code);
 }
 
 // Run as a command, not when a test imports COMMANDS. The compiled binary
