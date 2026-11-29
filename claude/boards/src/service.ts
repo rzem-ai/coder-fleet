@@ -13,7 +13,7 @@ import {
 	PREFIX_ROUTE,
 	STORE_OPERATIONS,
 } from "./service-protocol.ts";
-import { boardsStore, type BoardStore, type BoardsStore } from "./storage.ts";
+import { type BoardStore, type BoardsStore, localBoardsStore } from "./storage.ts";
 import type { Env } from "./paths.ts";
 import { readHostToken } from "./host.ts";
 
@@ -204,7 +204,7 @@ export async function serveMain(argv: string[], env: Env = process.env): Promise
 		i++;
 	}
 	const token = readHostToken(env);
-	serveBoards({ boards: boardsStore(env), token, port, hostname });
+	serveBoards({ boards: localBoardsStore(env), token, port, hostname });
 	await new Promise(() => {});
 	return 0;
 }

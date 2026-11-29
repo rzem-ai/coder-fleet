@@ -21,9 +21,10 @@ export interface Board {
 	// Every read and write of the board goes through its store.
 	store: BoardStore;
 	config: BoardConfig;
-	// The store's local layout, which the tests read the files through.
-	// Nothing in src touches it (test/storage-boundary.test.ts).
-	paths: BoardPaths;
+	// The store's local layout, which the tests read the files through; absent
+	// for a board on a boards host (src/storage-remote.ts), which has none on
+	// this machine. Nothing in src touches it (test/storage-boundary.test.ts).
+	paths?: BoardPaths;
 	// How a checkout reached the board; absent when it was opened by its
 	// directory (boardAt), as the test gate's background run opens it.
 	resolution?: Resolution;

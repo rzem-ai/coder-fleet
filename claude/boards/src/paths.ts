@@ -23,6 +23,17 @@ export function hostConfigDir(env: Env = process.env): string {
 	return join(env.HOME || homedir(), ".config", "boards-host");
 }
 
+// The boards host setting on a client (src/remote-setting.ts), beside the
+// boards root and never inside it or any board's directory:
+// $XDG_CONFIG_HOME/boards-remote, else ~/.config/boards-remote. It holds the
+// host's address and the shared token. While it is there, every board this
+// machine reaches is the host's.
+export function remoteConfigDir(env: Env = process.env): string {
+	const xdg = env.XDG_CONFIG_HOME;
+	if (xdg && isAbsolute(xdg)) return join(xdg, "boards-remote");
+	return join(env.HOME || homedir(), ".config", "boards-remote");
+}
+
 // What one board's directory holds. Nothing else is written there, and
 // nothing the board writes goes anywhere else, so a repo's checkouts never
 // see a file of the board's. Agent memory is not here: it stays in each
