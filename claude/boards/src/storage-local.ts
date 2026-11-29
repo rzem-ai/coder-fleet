@@ -92,15 +92,18 @@ function compareIds(a: string, b: string): number {
 
 export class LocalStore implements BoardStore {
 	readonly location: BoardLocation;
+	// The environment of the process that opened the board, kept on this
+	// side: a release's test run is started with it, and no operation takes
+	// one. A true private field, so serialising a store or a board never
+	// carries it.
+	readonly #env: Env;
 
-	// `env` is the environment of the process that opened the board, kept on
-	// this side: a release's test run is started with it, and no operation
-	// takes one.
 	constructor(
 		readonly paths: BoardPaths,
 		readonly config: BoardConfig,
-		private readonly env: Env = process.env,
+		env: Env = process.env,
 	) {
+		this.#env = env;
 		const { dir, config: cfg, specs, runs, testRuns } = paths;
 		this.location = { dir, config: cfg, specs, runs, testRuns };
 	}
@@ -305,7 +308,7 @@ export class LocalStore implements BoardStore {
 				const outcome = next.finish === "failed" ? "failed" : "passed";
 				return { event: rel, finished: finishReleaseNow(board, rel, outcome, "", actor, undefined, next.finish === "untested") };
 			}
-			startRun(board, rel, this.env, false, actor);
+			startRun(board, rel, this.#env, false, actor);
 			return { event: rel };
 		});
 	}
@@ -321,7 +324,7 @@ export class LocalStore implements BoardStore {
 	}
 
 	restartVanishedRuns(actor?: string): string[] {
-		return this.releasesLocked(actor, (board) => restartVanishedNow(board, this.env, actor));
+		return this.releasesLocked(actor, (board) => restartVanishedNow(board, this.#env, actor));
 	}
 
 	appendRunLog(release: string, data: string | Uint8Array): void {
@@ -412,10 +415,15 @@ export function localStore(board: Board): LocalStore {
 // stops this repo's. There is no index: every listing reads the configs, so
 // nothing can go stale.
 export class LocalBoards implements BoardsStore {
+	// Handed to each board's store; a true private field, as there.
+	readonly #env: Env;
+
 	constructor(
 		readonly location: string,
-		private readonly env: Env = process.env,
-	) {}
+		env: Env = process.env,
+	) {
+		this.#env = env;
+	}
 
 	listBoards(): BoardConfig[] {
 		if (!existsSync(this.location)) return [];
@@ -457,6 +465,6 @@ export class LocalBoards implements BoardsStore {
 	}
 
 	board(config: BoardConfig): BoardStore {
-		return new LocalStore(boardPaths(join(this.location, segment(config.prefix, "board prefix"))), config, this.env);
+		return new LocalStore(boardPaths(join(this.location, segment(config.prefix, "board prefix"))), config, this.#env);
 	}
 }

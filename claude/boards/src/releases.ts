@@ -514,13 +514,15 @@ const DRAIN_MS = 500;
 // then stops reading.
 function copyUntilExit(stream: ReadableStream<Uint8Array>, write: (data: Uint8Array) => void): { drain: () => Promise<void> } {
 	const reader = stream.getReader();
+	// A write that fails cancels the reader, so the pipe never fills and holds
+	// the command up with nobody reading it.
 	const copied = (async () => {
 		for (;;) {
 			const { value, done } = await reader.read();
 			if (done) return;
 			write(value);
 		}
-	})().catch(() => {});
+	})().catch(() => reader.cancel().catch(() => {}));
 	return {
 		drain: async () => {
 			await Promise.race([copied, Bun.sleep(DRAIN_MS)]);
