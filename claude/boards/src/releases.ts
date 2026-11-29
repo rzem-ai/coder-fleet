@@ -1,15 +1,17 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Board, boardAt } from "./board.ts";
+import { type Board, boardAt, boardByPrefix } from "./board.ts";
 import { cardExists, idPattern, readCard } from "./cards.ts";
 import { addComment } from "./comments.ts";
-import { appendEvent, type LoggedEvent, readEvents } from "./events.ts";
+import { appendEvent, type BoardEvent, type LoggedEvent, readEvents } from "./events.ts";
 import { alive } from "./lock.ts";
+import { type Machine, thisMachine } from "./machine.ts";
 import { MoveRefused, moveCard, returnFromBlock } from "./moves.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { selfCommand } from "./self.ts";
-import { REMOTE_RELEASES, remoteOf } from "./storage-remote.ts";
+import type { RunHolder, RunLease } from "./storage.ts";
+import { formatAge, remoteOf, RemoteUnreachable } from "./storage-remote.ts";
 
 // The test gate. A release names its cards on one line of its annotated tag's
 // message, `Cards: XY-1, XY-2`. Once the tag is on the origin remote, the
@@ -28,6 +30,17 @@ import { REMOTE_RELEASES, remoteOf } from "./storage-remote.ts";
 //   release-finished  what the release moved and what stayed, and why
 // A tag is processed once: its tag object in a release-started line marks it.
 // A run's id is its release's id, and its log is test-runs/<id>.log.
+//
+// On a board on this machine, the claim starts the run's process here and a
+// vanished run is judged by its pid. On a board on a boards host, the test
+// run runs on the machine that claimed the release, which has the checkout:
+// it starts the runner, then claims the release on the host with the runner
+// as its holder (ReleaseNext's runOn), atomically there, so of two machines
+// that see one tag only one claims it. The holder renews a lease on the host
+// while it runs (leaseMs, renewMs); its run is judged by its pid only on its
+// own machine, and another machine may take the run over once the lease has
+// run out by the host's clock. Its log, its result and the card moves land on
+// the host through the store.
 
 // Repository variables a hook may inherit from git. The run's git commands
 // and its test command must never see them, or they would act on another
@@ -245,6 +258,54 @@ function spawnRunner(board: Board, release: string, env: Env): number {
 	return child.pid ?? 0;
 }
 
+// How long a held run's lease lasts without a renewal before another machine
+// may take the run over: ten minutes, unless BOARDS_RELEASE_LEASE_MS says
+// otherwise. Its holder renews it every minute, or every quarter of a shorter
+// lease, so a machine asleep or cut off for longer loses its claim.
+export const DEFAULT_LEASE_MS = 10 * 60_000;
+
+export function leaseMs(env: Env): number {
+	const v = env.BOARDS_RELEASE_LEASE_MS;
+	return v && /^[1-9][0-9]{2,8}$/.test(v) ? Number(v) : DEFAULT_LEASE_MS;
+}
+
+export function renewMs(lease: number): number {
+	return Math.max(100, Math.min(60_000, Math.floor(lease / 4)));
+}
+
+function holderOf(m: Machine, pid: number): RunHolder {
+	return { machine: m.id, name: m.name, pid };
+}
+
+// The test-run-started line of a held run: the claim's (from claimRelease)
+// or a take's (holdRun), carrying the machine it runs on.
+export function heldRunStarted(board: Board, rel: ReleaseEvent, holder: RunHolder, actor?: string, extra: Record<string, unknown> = {}): BoardEvent {
+	return { event: "test-run-started", source: "hook", run: rel.release, release: rel.release, commit: rel.commit, pid: holder.pid, machine: holder.machine, machineName: holder.name, log: logPath(board, rel.release), ...extra, ...(actor ? { actor } : {}) };
+}
+
+// Starts this program's runner for a held run, detached, in its own session,
+// with this checkout's git directory: it waits until the host names it the
+// run's holder, and exits when it is not named within HOLD_WAIT_MS.
+function spawnHeldRunner(board: Board, release: string, gitDir: string, env: Env): number {
+	const self = selfCommand(["test-runner", "--held", board.config.prefix, release, gitDir], cleanEnv(env));
+	const [program = process.execPath, ...args] = self.argv;
+	const child = spawn(program, args, { detached: true, stdio: "ignore", cwd: self.cwd, env: self.env as NodeJS.ProcessEnv });
+	child.on("error", () => {});
+	child.unref();
+	return child.pid ?? 0;
+}
+
+function stopRunner(pid: number): void {
+	if (pid <= 0) return;
+	try {
+		process.kill(-pid, "SIGTERM");
+	} catch {
+		try {
+			process.kill(pid, "SIGTERM");
+		} catch {}
+	}
+}
+
 // Starts a release's run and records it. The board's store calls this,
 // holding the releases lock (claimRelease, restartVanishedRuns in
 // src/storage-local.ts), so a run claimed is recorded as started before
@@ -341,27 +402,42 @@ function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: st
 	const command = releaseTest(board, t.gitDir, t.commit, env);
 	const release = newReleaseId();
 	const run = movable ? (green ?? release) : undefined;
-	const claimed = board.store.claimRelease(
-		{
-			event: "release-started",
-			source: "hook",
-			release,
-			tag: t.tag,
-			tagObject: t.object,
-			commit: t.commit,
-			gitDir: t.gitDir,
-			cards: t.cards,
-			...(run ? { run } : {}),
-			...(actor ? { actor } : {}),
-		},
-		!run ? { finish: "failed" } : green ? { finish: "passed" } : !command ? { finish: "untested" } : { startRun: true },
-		actor,
-	);
+	const started: BoardEvent = {
+		event: "release-started",
+		source: "hook",
+		release,
+		tag: t.tag,
+		tagObject: t.object,
+		commit: t.commit,
+		gitDir: t.gitDir,
+		cards: t.cards,
+		...(run ? { run } : {}),
+		...(actor ? { actor } : {}),
+	};
+	const finish = !run ? ({ finish: "failed" } as const) : green ? ({ finish: "passed" } as const) : !command ? ({ finish: "untested" } as const) : null;
+	let claimed: ReturnType<typeof board.store.claimRelease>;
+	let where = "";
+	if (!finish && remoteOf(board.store)) {
+		// A board on a boards host: the run is this machine's, started before
+		// the claim so the claim can name it, and stopped when the claim fails.
+		const me = thisMachine(env);
+		const pid = spawnHeldRunner(board, release, t.gitDir, env);
+		try {
+			claimed = board.store.claimRelease({ ...started, machine: me.id, machineName: me.name }, { runOn: holderOf(me, pid), leaseMs: leaseMs(env) }, actor);
+		} catch (e) {
+			stopRunner(pid);
+			throw e;
+		}
+		if (!claimed) stopRunner(pid);
+		where = ` on this machine, ${me.name},`;
+	} else {
+		claimed = board.store.claimRelease(started, finish ?? { startRun: true }, actor);
+	}
 	if (!claimed) return null;
 	if (claimed.finished !== undefined) return claimed.finished;
 	const stays = t.cards.filter((_, i) => columns[i] !== "Done" && columns[i] !== "Blocked");
 	return [
-		`Release ${t.tag}: the test gate is running \`${command}\` in the background against ${t.commit.slice(0, 12)}, for ${list(t.cards)}.`,
+		`Release ${t.tag}: the test gate is running \`${command}\` in the background${where} against ${t.commit.slice(0, 12)}, for ${list(t.cards)}.`,
 		`Its log is ${logPath(board, release)}, or \`runs\` and \`run-log ${release}\` in the board's CLI.`,
 		stays.length ? `${list(stays)} ${stays.length > 1 ? "are" : "is"} not in Done, so ${stays.length > 1 ? "they stay" : "it stays"} where ${stays.length > 1 ? "they are" : "it is"}.` : "",
 	]
@@ -388,7 +464,6 @@ function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: st
 // Returns a line for the session's context per release.
 export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: string | undefined, only: "on-base" | ReadonlySet<string>): string[] {
 	const onBaseOnly = only === "on-base";
-	if (onBaseOnly && remoteOf(board.store) && waitingRuns(board)) return [REMOTE_RELEASES];
 	const gitDir = commonDir(cwd, env);
 	if (!gitDir) return [];
 	const claimed = claimedTags(board);
@@ -399,9 +474,6 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 		const cards = (cardsLine(messages.get(t.object) ?? "") ?? []).filter((c) => id.test(c));
 		return cards.length ? [{ ...t, cards, gitDir }] : [];
 	});
-	// A board on a boards host: its test runs are CF-51.4's, so nothing is
-	// claimed or started from here, and the session is told once.
-	if (remoteOf(board.store)) return named.length ? [REMOTE_RELEASES] : [];
 	if (!named.length) return [];
 	const pushed = remoteTagObjects(cwd, env);
 	if (!pushed) return [];
@@ -420,18 +492,58 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 
 // At every session start: a release still waiting on its run, whose process
 // has gone without a result, gets its run started again. Returns a line per
-// restart.
-// On a board on a boards host, none: a run's process is on whichever machine
-// started it, and releaseCatchUp says why.
-export function restartVanishedRuns(board: Board, actor?: string): string[] {
-	if (remoteOf(board.store)) return [];
+// restart. On a board on a boards host that is restartHeldRuns, from the
+// checkout at `cwd`.
+export function restartVanishedRuns(board: Board, actor?: string, cwd: string = process.cwd(), env: Env = process.env): string[] {
+	if (remoteOf(board.store)) return restartHeldRuns(board, cwd, env);
 	return board.store.restartVanishedRuns(actor);
 }
 
-// Whether a release is still waiting on its run.
-function waitingRuns(board: Board): boolean {
-	const { started, finished } = releases(board);
-	return started.some((r) => r.run === r.release && !finished.has(r.release));
+// The held runs of a board on a boards host that this machine starts again:
+// its own runs whose process has gone, judged by pid here and nowhere else,
+// and another machine's whose lease has run out on the host, when this
+// checkout has the run's commit on its base branch. Each restart is a take on
+// the host (holdRun), so two sessions, or two machines, never both restart
+// one run: the one whose take fails stops the runner it started.
+function restartHeldRuns(board: Board, cwd: string, env: Env): string[] {
+	const leases = board.store.runLeases();
+	if (!leases.length) return [];
+	const me = thisMachine(env);
+	const gitDir = commonDir(cwd, env);
+	if (!gitDir) return [];
+	const { started } = releases(board);
+	const lines: string[] = [];
+	for (const l of leases) {
+		const rel = started.find((e) => e.release === l.release && e.run === l.release);
+		if (!rel) continue;
+		const mine = l.machine === me.id;
+		if (mine ? l.pid > 0 && alive(l.pid) : !l.expired) continue;
+		if (!mine) {
+			const base = baseBranch(cwd, env);
+			if (!base || !onBase(cwd, env, rel.commit, base)) {
+				lines.push(`Release ${rel.tag}'s test run on ${l.name} has not renewed its claim for ${formatAge(l.renewedMsAgo)}, but its commit ${rel.commit.slice(0, 12)} is not on this checkout's ${base ?? "base"} branch, so this machine does not take it over.`);
+				continue;
+			}
+		}
+		const pid = spawnHeldRunner(board, l.release, gitDir, env);
+		let taken = false;
+		try {
+			taken = board.store.holdRun(l.release, holderOf(me, pid), leaseMs(env), { machine: l.machine, name: l.name, pid: l.pid });
+		} catch (e) {
+			stopRunner(pid);
+			throw e;
+		}
+		if (!taken) {
+			stopRunner(pid);
+			continue;
+		}
+		lines.push(
+			mine
+				? `Release ${rel.tag}'s test run had stopped without a result, so it was started again on this machine; \`runs\` and \`run-log ${rel.release}\` in the board's CLI show it.`
+				: `Release ${rel.tag}'s test run on ${l.name} had not renewed its claim for ${formatAge(l.renewedMsAgo)}, so this machine, ${me.name}, took it over; \`runs\` and \`run-log ${rel.release}\` in the board's CLI show it.`,
+		);
+	}
+	return lines;
 }
 
 // The work of restartVanishedRuns, which the board's store does holding the
@@ -442,6 +554,8 @@ export function restartVanishedNow(board: Board, env: Env, actor?: string): stri
 	for (const rel of started) {
 		if (rel.run !== rel.release || finished.has(rel.release)) continue;
 		const last = events.filter((e) => e.event === "test-run-started" && e.run === rel.release).at(-1);
+		// A run held on a machine is that machine's to judge (restartHeldRuns).
+		if (last && typeof last.machine === "string") continue;
 		if (last && typeof last.pid === "number" && last.pid > 0 && alive(last.pid)) continue;
 		startRun(board, rel, env, true, actor);
 		lines.push(`Release ${rel.tag}'s test run had stopped without a result, so it was started again; its log is ${logPath(board, rel.release)}.`);
@@ -471,51 +585,190 @@ export async function runRelease(boardDir: string, release: string, env: Env = p
 	if (!rel) throw new Error(`No release ${release} waiting on a run on ${board.config.prefix}`);
 	const log = (data: string | Uint8Array) => board.store.appendRunLog(release, data);
 	let result = runResult(readEvents(board), release);
-	if (!result) {
-		const command = releaseTest(board, rel.gitDir, rel.commit, env);
-		const dir = runDir(board, release, env);
-		let exit = -1;
-		// Why the test command never ran, when it did not: that is no test
-		// failure, so the cards stay where they are.
-		let notStarted: string | null = null;
-		log(`Release ${rel.tag}, commit ${rel.commit}, cards ${list(rel.cards)}\nStarted ${new Date().toISOString()} in ${dir}: ${command ?? "(no test command)"}\n\n`);
-		try {
-			if (!command) {
-				notStarted = `no test command is set as \`test:\` in ${board.store.location.config}`;
-				throw new Error(notStarted);
-			}
-			removeWorktree(rel.gitDir, dir, env);
-			mkdirSync(join(dir, ".."), { recursive: true });
-			const add = git(rel.gitDir, env, ["worktree", "add", "--force", "--detach", dir, rel.commit]);
-			if (!add.ok) {
-				notStarted = `the commit could not be checked out in a temporary worktree: ${add.err}`;
-				throw new Error(notStarted);
-			}
-			// Its output goes to the log as it comes, through the board's store.
-			// The outer shell points stderr at stdout and then becomes
-			// `sh -c <command>`, so both reach the log as one ordered stream, as
-			// they did when both were the one log file.
-			const p = Bun.spawn(["sh", "-c", 'exec 2>&1; exec sh -c "$1"', "sh", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-			const copy = copyUntilExit(p.stdout, log);
-			exit = await p.exited;
-			await copy.drain();
-		} catch (e) {
-			log(`\nThe run could not finish: ${(e as Error).message}\n`);
-		} finally {
-			removeWorktree(rel.gitDir, dir, env);
-		}
-		if (notStarted) {
-			log(`\nNot started ${new Date().toISOString()}: ${notStarted}\n`);
-			result = appendEvent(board, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: "not started", reason: notStarted });
-		} else {
-			log(`\nFinished ${new Date().toISOString()}: exit ${exit}, ${exit === 0 ? "passed" : "failed"}\n`);
-			result = appendEvent(board, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: exit === 0 ? "passed" : "failed", exit });
-		}
-	}
+	if (!result) result = appendEvent(board, (await executeRun(board, rel, rel.gitDir, env, log)).result);
+	board.store.finishRelease(releaseResult(board, release, result));
+}
+
+function releaseResult(board: Board, release: string, result: LoggedEvent): { release: string; outcome: Outcome; output: string; reason?: string } {
 	const outcome: Outcome = result.result === "passed" ? "passed" : result.result === "not started" ? "not started" : "failed";
 	const reason = typeof result.reason === "string" ? result.reason : undefined;
 	const output = tail(board.store.readRunLog(release) ?? "", 200);
-	board.store.finishRelease({ release, outcome, output, ...(reason !== undefined ? { reason } : {}) });
+	return { release, outcome, output, ...(reason !== undefined ? { reason } : {}) };
+}
+
+// Runs a release's test command at its commit in a temporary worktree cut
+// from `gitDir`, its output to `log`, and returns the test-run line to
+// record. `stop`, when given, is called with a function that stops the
+// command, for a held run that loses its claim.
+async function executeRun(board: Board, rel: ReleaseEvent, gitDir: string, env: Env, log: (data: string | Uint8Array) => void, header = "", watch?: (stop: () => void) => void): Promise<{ result: BoardEvent }> {
+	const release = rel.release;
+	const command = releaseTest(board, gitDir, rel.commit, env);
+	const dir = runDir(board, release, env);
+	let exit = -1;
+	// Why the test command never ran, when it did not: that is no test
+	// failure, so the cards stay where they are.
+	let notStarted: string | null = null;
+	log(`Release ${rel.tag}, commit ${rel.commit}, cards ${list(rel.cards)}\n${header}Started ${new Date().toISOString()} in ${dir}: ${command ?? "(no test command)"}\n\n`);
+	try {
+		if (!command) {
+			notStarted = `no test command is set as \`test:\` in ${board.store.location.config}`;
+			throw new Error(notStarted);
+		}
+		removeWorktree(gitDir, dir, env);
+		mkdirSync(join(dir, ".."), { recursive: true });
+		const add = git(gitDir, env, ["worktree", "add", "--force", "--detach", dir, rel.commit]);
+		if (!add.ok) {
+			notStarted = `the commit could not be checked out in a temporary worktree: ${add.err}`;
+			throw new Error(notStarted);
+		}
+		// Its output goes to the log as it comes, through the board's store.
+		// The outer shell points stderr at stdout and then becomes
+		// `sh -c <command>`, so both reach the log as one ordered stream, as
+		// they did when both were the one log file.
+		const p = Bun.spawn(["sh", "-c", 'exec 2>&1; exec sh -c "$1"', "sh", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+		watch?.(() => p.kill());
+		const copy = copyUntilExit(p.stdout, log);
+		exit = await p.exited;
+		await copy.drain();
+	} catch (e) {
+		log(`\nThe run could not finish: ${(e as Error).message}\n`);
+	} finally {
+		removeWorktree(gitDir, dir, env);
+	}
+	if (notStarted) {
+		log(`\nNot started ${new Date().toISOString()}: ${notStarted}\n`);
+		return { result: { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: "not started", reason: notStarted } };
+	}
+	log(`\nFinished ${new Date().toISOString()}: exit ${exit}, ${exit === 0 ? "passed" : "failed"}\n`);
+	return { result: { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: exit === 0 ? "passed" : "failed", exit } };
+}
+
+// How long a held runner waits for the host to name it the run's holder,
+// and keeps trying to record its result and finish while the host can't be
+// reached.
+const HOLD_WAIT_MS = 30_000;
+
+// A store call that waits out a host that can't be reached, trying again
+// every second until `ms` have passed, then throws its last error. Any other
+// error, a write that may have been made (RemoteWriteUnknown) included, is
+// thrown at once and never tried again.
+async function persist<T>(ms: number, call: () => T): Promise<T> {
+	const until = Date.now() + ms;
+	for (;;) {
+		try {
+			return call();
+		} catch (e) {
+			if (!(e instanceof RemoteUnreachable) || Date.now() > until) throw e;
+			await Bun.sleep(1_000);
+		}
+	}
+}
+
+// A held run's log on the host, sent a second's output at a time, so a busy
+// suite makes few requests; output the host could not be sent is kept and
+// sent with the next.
+function heldLog(board: Board, release: string, holder: RunHolder): { write: (data: string | Uint8Array) => void; flush: () => boolean; stop: () => void } {
+	let pending: Uint8Array[] = [];
+	const enc = new TextEncoder();
+	const flush = (): boolean => {
+		if (!pending.length) return true;
+		const all = Buffer.concat(pending);
+		try {
+			board.store.appendRunLog(release, new Uint8Array(all), holder);
+			pending = [];
+			return true;
+		} catch (e) {
+			// Kept for the next try only when it was surely not sent; anything
+			// else, a write that may have been made included, is dropped rather
+			// than sent twice.
+			if (!(e instanceof RemoteUnreachable)) pending = [];
+			return false;
+		}
+	};
+	const timer = setInterval(flush, 1_000);
+	return {
+		write: (data) => {
+			pending.push(typeof data === "string" ? enc.encode(data) : data);
+		},
+		flush,
+		stop: () => clearInterval(timer),
+	};
+}
+
+// A held run itself, in its own process (`test-runner --held <PREFIX>
+// <release> <git dir>`, src/test-runner.ts), on the machine that claimed the
+// release or took it over: waits until the host names this process the
+// run's holder, renews the lease while it runs, runs the test command from
+// this machine's checkout, records the result only while it still holds the
+// run, and applies it. One that loses its claim, to a machine that took the
+// run over while this one was asleep or cut off, stops its command and
+// records nothing.
+export async function runHeldRelease(prefix: string, release: string, gitDir: string, env: Env = process.env): Promise<void> {
+	const board = boardByPrefix(prefix, env);
+	const me = holderOf(thisMachine(env), process.pid);
+	const lease = leaseMs(env);
+	const named = Date.now() + HOLD_WAIT_MS;
+	for (;;) {
+		let held = false;
+		try {
+			held = board.store.holdRun(release, me, lease);
+		} catch {}
+		if (held) break;
+		if (Date.now() > named) return;
+		await Bun.sleep(200);
+	}
+	let lost = false;
+	let stop = () => {};
+	const renew = setInterval(() => {
+		try {
+			if (!board.store.holdRun(release, me, lease)) {
+				lost = true;
+				stop();
+			}
+		} catch {
+			// The host can't be reached from here. The lease is not renewed
+			// meanwhile, so once it runs out another machine may take the run
+			// over; the next renewal that reaches the host then finds it lost.
+		}
+	}, renewMs(lease));
+	const out = heldLog(board, release, me);
+	// The log sent whole before the result is recorded, since the release's
+	// comment on a failure is its tail.
+	const sent = () =>
+		persist(lease, () => {
+			if (!out.flush()) throw new RemoteUnreachable("the log could not be sent");
+		}).catch(() => {});
+	try {
+		const events = readEvents(board);
+		const rel = releases(board).started.find((e) => e.release === release && e.run === release);
+		if (!rel) return;
+		const start = events.filter((e) => e.event === "test-run-started" && e.run === release && e.pid === process.pid && e.machine === me.machine).at(-1);
+		if (start?.restart) {
+			out.write(
+				`\n--- ${new Date().toISOString()}: ${typeof start.takenFrom === "string" ? `${start.takenFrom} stopped renewing its claim on this run, so ${me.name} takes it over` : `the run's process had gone without a result, so it starts again on ${me.name}`}\n`,
+			);
+		}
+		let result: LoggedEvent | null | undefined = runResult(events, release);
+		if (!result) {
+			const ran = await executeRun(board, rel, gitDir, env, out.write, `Running on ${me.name}\n`, (s) => {
+				stop = s;
+			});
+			if (lost) {
+				out.write(`\n--- ${new Date().toISOString()}: another machine took this run over while it ran, so ${me.name} records no result\n`);
+				return;
+			}
+			await sent();
+			result = await persist(lease, () => board.store.recordRun(release, me, ran.result));
+			if (!result) return;
+		}
+		const done = result;
+		await sent();
+		await persist(lease, () => board.store.finishRelease(releaseResult(board, release, done)));
+	} finally {
+		clearInterval(renew);
+		out.stop();
+		out.flush();
+	}
 }
 
 // How long a run's output is still read once its command has exited.
@@ -598,17 +851,40 @@ export interface RunInfo {
 	state: "running" | "passed" | "failed" | "not started" | "stopped";
 	log: string;
 	cards: string[]; // the cards the release named
+	// The machine a held run runs, or last ran, on (a board on a boards
+	// host), and whether it is this one; absent for a run started by a board
+	// on its own machine.
+	machine?: { name: string; here: boolean };
 }
 
-export function testRuns(board: Board): RunInfo[] {
+// A held run on this machine is judged by its process; on another, by its
+// lease on the host, since its pid means nothing here.
+export function testRuns(board: Board, env: Env = process.env): RunInfo[] {
 	const { started, events } = releases(board);
+	const held = started.some((rel) => events.some((e) => e.event === "test-run-started" && e.run === rel.release && typeof e.machine === "string"));
+	let leases = new Map<string, RunLease>();
+	let me: string | null = null;
+	if (held) {
+		leases = new Map(board.store.runLeases().map((l) => [l.release, l]));
+		try {
+			me = thisMachine(env).id;
+		} catch {}
+	}
 	return started
 		.filter((rel) => rel.run === rel.release)
 		.map((rel) => {
 			const result = runResult(events, rel.release);
 			const last = events.filter((e) => e.event === "test-run-started" && e.run === rel.release).at(-1);
-			const running = last && typeof last.pid === "number" && last.pid > 0 && alive(last.pid);
+			const pidAlive = !!last && typeof last.pid === "number" && last.pid > 0 && alive(last.pid);
+			const machine = last && typeof last.machine === "string" ? { name: typeof last.machineName === "string" ? last.machineName : "unnamed", here: last.machine === me } : undefined;
+			const lease = leases.get(rel.release);
+			const running = machine ? (machine.here ? pidAlive : !!lease && !lease.expired) : pidAlive;
 			const state = result ? (result.result === "passed" ? "passed" : result.result === "not started" ? "not started" : "failed") : running ? "running" : "stopped";
-			return { release: rel.release, tag: rel.tag, commit: rel.commit, state, log: logPath(board, rel.release), cards: rel.cards };
+			return { release: rel.release, tag: rel.tag, commit: rel.commit, state, log: logPath(board, rel.release), cards: rel.cards, ...(machine ? { machine } : {}) };
 		});
+}
+
+// Where a run runs, as `runs` and `run-log` show it.
+export function runMachine(r: RunInfo): string {
+	return r.machine ? `on ${r.machine.name}${r.machine.here ? " (this machine)" : ""}` : "";
 }

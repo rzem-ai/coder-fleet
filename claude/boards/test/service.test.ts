@@ -188,7 +188,21 @@ describe("every operation of the storage interface, through a running service", 
 		expect(typeof claimed.finished).toBe("string");
 		expect(await b("claimRelease", started, { finish: "untested" })).toBeNull();
 		expect(await b("finishRelease", { release: "r1", outcome: "passed", output: "" })).toBeNull();
-		expect(await b("restartVanishedRuns", "agent-1")).toEqual([]);
+		// A run is a client's to start, on its own machine: never the host's.
+		await expect(b("restartVanishedRuns", "agent-1")).rejects.toThrow(/starts and restarts no test run on the host/);
+		await expect(b("claimRelease", { ...started, release: "r0", tagObject: "def" }, { startRun: true })).rejects.toThrow(/starts and restarts no test run on the host/);
+
+		// CF-51.4: a run held on a client machine, by a lease.
+		const holder = { machine: "m1", name: "one", pid: 11 };
+		const held = { ...started, release: "r2", tagObject: "fed", run: "r2" };
+		expect(((await b("claimRelease", held, { runOn: holder, leaseMs: 60_000 })) as { event: { release: string } }).event.release).toBe("r2");
+		expect(await b("runLeases")).toEqual([{ release: "r2", machine: "m1", name: "one", pid: 11, expired: false, renewedMsAgo: expect.any(Number) }]);
+		expect(await b("holdRun", "r2", holder, 60_000)).toBe(true);
+		const other = { machine: "m2", name: "two", pid: 22 };
+		expect(await b("holdRun", "r2", other, 60_000, holder)).toBe(false);
+		expect(await b("recordRun", "r2", other, { event: "test-run", source: "hook", result: "passed", exit: 0, commit: "c0ffee" })).toBeNull();
+		const recorded = (await b("recordRun", "r2", holder, { event: "test-run", source: "hook", result: "passed", exit: 0, commit: "c0ffee" })) as { run: string; machine: string };
+		expect(recorded).toMatchObject({ event: "test-run", run: "r2", machine: "m1", result: "passed" });
 	});
 
 	it("serves test-run logs and documents, bytes kept byte for byte", async () => {
@@ -210,6 +224,10 @@ describe("every operation of the storage interface, through a running service", 
 		const back = await b("readDoc", "runs", "r.bin");
 		expect(isEncodedBytes(back) && Array.from(decodeBytes(back))).toEqual(Array.from(binary));
 		await expect(b("writeDoc", "specs", "../escape.md", "x")).rejects.toThrow(/is not a document name/);
+		expect(await b("appendDoc", "runs", "p.log", "one\n")).toBeNull();
+		expect(await b("appendDoc", "runs", "p.log", encodeBytes(new TextEncoder().encode("two\n")))).toBeNull();
+		const log = await b("readDoc", "runs", "p.log");
+		expect(isEncodedBytes(log) && new TextDecoder().decode(decodeBytes(log))).toBe("one\ntwo\n");
 	});
 
 	it("has called every operation the protocol lists", () => {

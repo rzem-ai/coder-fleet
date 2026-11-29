@@ -319,6 +319,11 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
       </aside>
     </template>
 
+    <!-- A board on a boards host that can't be reached: the last copy, said as such, until it answers. -->
+    <div v-if="board?.notice" role="status" class="absolute top-3 left-1/2 z-40 max-w-[720px] -translate-x-1/2 rounded-[10px] bg-cd-upcoming-soft px-4 py-2 text-[13px] text-cd-upcoming shadow">
+      {{ board.notice }}
+    </div>
+
     <div v-if="failure" role="alert" class="absolute bottom-4 left-1/2 z-50 max-w-[640px] -translate-x-1/2 rounded-[10px] bg-cd-upcoming-soft px-4 py-3 text-[13px] text-cd-upcoming shadow-lg">
       {{ failure }}
     </div>

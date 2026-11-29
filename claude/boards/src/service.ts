@@ -105,8 +105,14 @@ function args(op: Operation, body: unknown): unknown[] {
 	return op.params.map((kind, i) => checkArg(kind, raw[i], i));
 }
 
+// A release's test run for a client runs on the client, from its checkout
+// (ReleaseNext's runOn), so the service never starts one here, and never
+// judges a run by a pid on this machine for a client.
+export const HOST_RUNS_REFUSED = "The board service starts and restarts no test run on the host: a client runs its release's test run on its own machine and claims it with runOn.";
+
 function call(target: object, name: string, op: Operation, argv: unknown[]): unknown {
 	if (name === "location") return (target as { location: unknown }).location;
+	if (name === "restartVanishedRuns" || (name === "claimRelease" && typeof argv[1] === "object" && argv[1] !== null && "startRun" in argv[1])) throw new Error(HOST_RUNS_REFUSED);
 	const fn = (target as Record<string, (...a: unknown[]) => unknown>)[name];
 	if (typeof fn !== "function") throw new BadRequest(404, `No operation ${name}`);
 	const out = fn.apply(target, argv);

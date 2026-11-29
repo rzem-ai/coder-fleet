@@ -8,16 +8,17 @@
 // process exits when the server stops.
 import { existsSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { boardAt } from "./board.ts";
+import { boardAt, boardByPrefix } from "./board.ts";
 import { webConfig } from "./config.ts";
 import { alive, withLock } from "./lock.ts";
-import { DIST, LOOPBACK, readWebState, serveWeb, webStatePaths, writeWebState } from "./web.ts";
+import { DIST, LOOPBACK, readWebState, serveWeb, webStatePaths, webWhere, writeWebState } from "./web.ts";
 
 const CHECK_MS = 1_000;
 
 export function webServer(args: string[]): Promise<never> {
 	const [dir, holderArg] = args;
-	const board = boardAt(dir ?? "");
+	// `--board=<PREFIX>`: a boards host's board, through this machine's store.
+	const board = dir?.startsWith("--board=") ? boardByPrefix(dir.slice("--board=".length)) : boardAt(dir ?? "");
 	const { state, lock } = webStatePaths(board.config.prefix);
 	const holders = [Number(holderArg)];
 	const { server, want } = listen();
@@ -29,7 +30,7 @@ export function webServer(args: string[]): Promise<never> {
 	function listen(): { server: ReturnType<typeof serveWeb>; want: ReturnType<typeof webConfig> } {
 		let want: ReturnType<typeof webConfig> | undefined;
 		try {
-			want = webConfig(board.config, board.store.location.config);
+			want = webWhere(board);
 			// On 0.0.0.0 a fixed port is bound beside a program that holds it on
 			// 127.0.0.1 alone, which would then answer the loopback URL `web`
 			// prints, so that port must be free on loopback too.

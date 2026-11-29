@@ -17,7 +17,7 @@ import { MoveRefused, moveCard, moveTargets, nextQueue, orderNext } from "./move
 import { type Env, privateStateDir } from "./paths.ts";
 import { testRuns } from "./releases.ts";
 import { selfCommand } from "./self.ts";
-import { remoteOf } from "./storage-remote.ts";
+import { RemoteUnreachable, RemoteWriteUnknown, remoteOf, takeLastCopyNotice } from "./storage-remote.ts";
 
 // The board's web UI: a small JSON API over the board's own functions, and
 // the built Vue bundle under web/dist. It listens on the loopback address and
@@ -25,6 +25,13 @@ import { remoteOf } from "./storage-remote.ts";
 // config.yml sets `listen: 0.0.0.0`, when it trusts the network (CF-10). Every move
 // it makes has source `web`, which is what lets the human fill Next and
 // override the gates; the MCP tools and the CLI are refused those moves.
+//
+// For a board on a boards host the server runs on this machine all the same,
+// and its API reaches the host through this machine's store
+// (src/storage-remote.ts), so the host's token stays in the server's process:
+// no answer, page or URL carries it. While the host can't be reached a read
+// answers from the last copy, and the board's view carries the notice that
+// says so, with its age; a write is refused with 503 and the reason.
 
 export const LOOPBACK = "127.0.0.1";
 export const DIST = join(import.meta.dir, "..", "web", "dist");
@@ -71,6 +78,8 @@ function boardView(board: Board) {
 		dir: board.store.location.dir,
 		columns: COLUMNS,
 		cards: [...next, ...rest].map((c) => summary(board, c, ready)),
+		// Taken last, so it covers every read above.
+		notice: takeLastCopyNotice(),
 	};
 }
 
@@ -92,7 +101,7 @@ function cardView(board: Board, id: string) {
 		history: cardHistory(board, id),
 		runs: testRuns(board)
 			.filter((r) => r.cards.includes(id))
-			.map(({ release, tag, commit, state }) => ({ release, tag, commit, state })),
+			.map(({ release, tag, commit, state, machine }) => ({ release, tag, commit, state, ...(machine ? { machine: machine.name, here: machine.here } : {}) })),
 		targets: moveTargets(board, id, "web"),
 	};
 }
@@ -292,6 +301,8 @@ export function handler(board: Board, port: () => number, dist = DIST, listen: L
 		if (host === null || !hostAllowed(listen, host, port())) return json({ error: "Wrong host" }, 403);
 		const url = new URL(req.url);
 		if (!url.pathname.startsWith("/api/")) return staticFile(dist, url.pathname);
+		// A notice left by an earlier request is not this one's.
+		takeLastCopyNotice();
 		try {
 			if (req.method === "GET" && url.pathname === "/api/board") return json(boardView(board));
 			const cardGet = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
@@ -320,7 +331,8 @@ export function handler(board: Board, port: () => number, dist = DIST, listen: L
 			operate(board, id, op[2] ?? "", b);
 			return json(cardView(board, id));
 		} catch (e) {
-			const status = e instanceof HttpError ? e.status : e instanceof MoveRefused ? 409 : /^No card /.test((e as Error).message) ? 404 : 400;
+			const status =
+				e instanceof HttpError ? e.status : e instanceof MoveRefused ? 409 : e instanceof RemoteUnreachable || e instanceof RemoteWriteUnknown ? 503 : /^No card /.test((e as Error).message) ? 404 : 400;
 			return json({ error: (e as Error).message }, status);
 		}
 	};
@@ -383,6 +395,15 @@ export function networkUrls(listen: Listen, port: number): string[] {
 		.flatMap((a) => (a && a.family === "IPv4" && !a.internal ? [`http://${a.address}:${port}/`] : []));
 }
 
+// Where the web UI listens for this board: as config.yml says, except that
+// for a board on a boards host it is always this machine's loopback address,
+// whatever the host's config.yml says, since the server writes with the
+// host's token and a client may be on any network.
+export function webWhere(board: Board): { listen: Listen; port: number } {
+	const want = webConfig(board.config, board.store.location.config);
+	return remoteOf(board.store) ? { ...want, listen: LOOPBACK } : want;
+}
+
 // Whether a running server listens where config.yml says. A state file from
 // before `listen:` and `port:` existed is a loopback server on a free port.
 function matches(s: WebState, want: { listen: Listen; port: number }): boolean {
@@ -441,15 +462,7 @@ const RETIRE_WAIT_MS = 5_000;
 export function startWebUI(cwd: string, holder: number, env: Env = process.env): WebStart {
 	if (!Number.isInteger(holder) || holder <= 0 || !alive(holder)) throw new Error(`No running process ${holder} to hold the web UI open`);
 	const board = requireBoard(cwd, env);
-	// The web UI's server opens a board by its directory on this machine, so
-	// for a board on a boards host it would show this machine's disk instead.
-	const host = remoteOf(board.store);
-	if (host) {
-		throw new Error(
-			`The board ${board.config.prefix} is on the boards host ${host.host} (${host.url}), and the web UI for a board on a host arrives with CF-51.4, so it was not started here. Open the web UI on ${host.host} itself for now.`,
-		);
-	}
-	const want = webConfig(board.config, board.store.location.config);
+	const want = webWhere(board);
 	const { state, lock } = webStatePaths(board.config.prefix, env);
 	const what = `The web UI of ${board.config.prefix}`;
 	const retired = withLock(lock, what, undefined, () => {
@@ -481,7 +494,9 @@ export function startWebUI(cwd: string, holder: number, env: Env = process.env):
 			return { url: webUrl(running.port), reused: true, network: networkUrls(want.listen, running.port) };
 		}
 		if (running) unlinkSync(state);
-		const self = selfCommand(["web-server", board.store.location.dir, String(holder)], env as Record<string, string | undefined>);
+		// A board on this machine by its directory; a boards host's by its
+		// prefix, opened through this machine's setting in the server itself.
+		const self = selfCommand(["web-server", remoteOf(board.store) ? `--board=${board.config.prefix}` : board.store.location.dir, String(holder)], env as Record<string, string | undefined>);
 		const [program = process.execPath, ...args] = self.argv;
 		const child = spawn(program, args, {
 			detached: true,

@@ -11,7 +11,7 @@ Canonical copy. `claude/coder-fleet/templates/rules/glossary.md` is generated fr
 | Issue | The unit of tracked work a human cares about. Has a spec or is trivial | a card (`BD-12`) |
 | Sub-issue | A child of an issue, still tracked on the board | a card with a dotted id under its parent (`BD-12.1`) |
 | Task | The unit of agent execution inside a session. Cheap, many, never on the board | Claude Code task list item (`TaskCreate`) |
-| Spec | What and why, human-approved before building. Written by `spec-writer`; its acceptance criteria go on the card | `specs/<issue>.md` in the board's directory, `~/.config/boards/<PREFIX>/`, outside the repository |
+| Spec | What and why, human-approved before building. Written by `spec-writer`; its acceptance criteria go on the card | `<issue>.md` among the board's specs, outside the repository, read and written with the board's `spec_read` and `spec_write` tools, on this machine or on the boards host |
 | Phase | A sequential stage of a workflow; phases don't overlap | Workflow `phase()` |
 | Round | One pass of an iterative loop (review round, ralph iteration). Rounds are numbered | `--max-iterations` |
 | Session | One Claude Code conversation, from the lead's first turn to its last | Claude Code session |
@@ -21,7 +21,7 @@ Canonical copy. `claude/coder-fleet/templates/rules/glossary.md` is generated fr
 | Handoff | The structured result a subagent returns. Always four headings: Done, Not done, Unverified, Decisions needed. Lines under the last are typed: `Blocker:`, `Propose item:` | Agent tool result, `handoff` skill |
 | Memory | What one agent keeps for its own later runs in this project: conventions, traps, decisions it heard. Each agent writes only its own; it stays in the checkout that wrote it, and the project's own history never carries it | `.claude/agent-memory/<agent>/` in each checkout, `memory: project` in the agent's frontmatter, excluded through `.git/info/exclude`; memory written in a worktree goes when the worktree is removed |
 | Gate | A point the work cannot pass without the human's word or a passing check | the human's order on an item; the card gate into Done and the test gate on a release tag |
-| Board | The tracked items as eight columns: draft, backlog, next, in progress, done, released, blocked, blocked by human | one markdown file per card under the board's directory, `~/.config/boards/<PREFIX>/`, outside the repository; the boards MCP tools, the `boards` CLI or the web UI |
+| Board | The tracked items as eight columns: draft, backlog, next, in progress, done, released, blocked, blocked by human | one markdown file per card under the board's directory, `~/.config/boards/<PREFIX>/`, outside the repository, or on the boards host when the machine is set to one; the boards MCP tools, the `boards` CLI or the web UI |
 | Next | The column the human fills with the cards the fleet takes before anything else queued, top first. A card there is the human's order to build it. Only the human moves a card into it | the `Next` column |
 | Human queue | The "blocked by human" column. The one thing the human monitors | the `Blocked by Human` column |
 | Eval | A smoke test for one agent: three to five prompts, a rubric, a baseline score. Deterministic checks run in CI; the model runs are manual | `claude/evals/run.sh`, and `claude/evals/lib/check-all.sh` in `coder-fleet` CI |

@@ -30,12 +30,12 @@ const CHECK_FIRST =
 const RECONCILE =
 	"Before you stop, reconcile the board: tick what you finished, comment on what you didn't, and raise a `Blocker:` line for anything only the human can decide.";
 
+const PAPERS_LINE = "Read and write its specs with the board's spec_read and spec_write tools, and run articles and progress logs with its run_article_* tools, never by editing files in its directory.";
+
 function whereLine(board: Board): string {
 	const host = remoteOf(board.store);
-	if (host) {
-		return `The board is on the boards host ${host.host} (${host.url}), not on this machine: its directory, ${board.store.location.dir}, is on the host, so its specs (specs/<issue>.md there) can't be read from here until CF-51.4.`;
-	}
-	return `The board's directory is ${board.store.location.dir}: a spec is specs/<issue>.md there.`;
+	if (host) return `The board is on the boards host ${host.host} (${host.url}), not on this machine. ${PAPERS_LINE}`;
+	return `The board's directory is ${board.store.location.dir}. ${PAPERS_LINE}`;
 }
 
 // Any unexpected error ends it with nothing printed; it never fails a session.
@@ -74,7 +74,7 @@ try {
 	const releaseLines: string[] = [];
 	if (board && input.source !== "compact") {
 		try {
-			releaseLines.push(...restartVanishedRuns(board, input.session_id), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
+			releaseLines.push(...restartVanishedRuns(board, input.session_id, cwd, process.env), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
 		} catch (e) {
 			process.stderr.write(`board: the release catch-up failed: ${(e as Error).message}\n`);
 		}

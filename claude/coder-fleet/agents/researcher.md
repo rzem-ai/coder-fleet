@@ -6,7 +6,7 @@ effort: medium
 # isolation is omitted on purpose, you write nothing to disk that needs isolating.
 # Write and Edit are for your memory only.
 memory: project
-tools: WebSearch, WebFetch, Read, mcp__claude_ai_Hugging_Face, Write, Edit
+tools: WebSearch, WebFetch, Read, mcp__claude_ai_Hugging_Face, Write, Edit, mcp__plugin_coder-fleet_boards__run_article_write
 disallowedTools: NotebookEdit
 color: orange
 skills:

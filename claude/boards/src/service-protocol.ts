@@ -60,11 +60,15 @@ export const BOARD_OPERATIONS: Record<keyof BoardStore, Operation> = {
 	claimRelease: { params: ["object", "object", "string?"] },
 	finishRelease: { params: ["object", "string?"] },
 	restartVanishedRuns: { params: ["string?"] },
-	appendRunLog: { params: ["string", "data"] },
+	holdRun: { params: ["string", "object", "number", "object?"] },
+	recordRun: { params: ["string", "object", "object"] },
+	runLeases: { params: [] },
+	appendRunLog: { params: ["string", "data", "object?"] },
 	readRunLog: { params: ["string"] },
 	listDocs: { params: ["string"] },
 	readDoc: { params: ["string", "string"], bytesResult: true },
 	writeDoc: { params: ["string", "string", "data"] },
+	appendDoc: { params: ["string", "string", "data"] },
 };
 
 // A board's prefix as a route carries it: the board's own rule.

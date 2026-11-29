@@ -205,14 +205,12 @@ const TRUNK_CMD =
   'bash "$t" "$PWD"'
 const TRUNK_ASK =
   'find the default branch with the fleet\'s resolver: run exactly this, once: ' + TRUNK_CMD + ' If it exits 0, report what it printed, trimmed, as defaultBranch. If it exits with anything else, report defaultBranch as an empty string and what it printed on stderr as defaultBranchError. Do not work the branch out any other way.'
-// Where the reviewer reads the card. It has no board MCP server and its Bash
-// cannot run the board, so it reads the card as a file. A card's id starts
-// with its board's prefix, and the board's directory is named by that prefix
-// under the boards root (claude/boards/src/paths.ts), so the file is found from the id.
-// The board's project-wide default criteria are in its config.yml beside it.
-function cardFile(id) {
-  const prefix = String(id).split('-')[0]
-  return '$XDG_CONFIG_HOME/boards/' + prefix + '/cards/' + id + '.md, or ~/.config/boards/' + prefix + '/cards/' + id + '.md when XDG_CONFIG_HOME is unset; the board\'s default criteria, under defaults.criteria in config.yml in that board directory, apply to it too'
+// How the reviewer reads the card: through the board's card_read tool, which
+// its tools line carries, never as a file, since a board on a boards host has
+// no file on this machine (CF-51.4). The tool's lists include the board's
+// project-wide default criteria, marked fromDefaults, which apply too.
+function cardRead(id) {
+  return 'the ' + CARD_READ + ' tool, once, with id ' + id + '; its criteria list includes the board\'s default criteria, marked fromDefaults, and they apply too'
 }
 
 // A card whose work comes from a design the human chose carries a comment whose
@@ -2190,7 +2188,7 @@ while (true) {
         'Read the diff and run anything you run in ' + checkoutPath + ', cd there first, and ' + NOT_HERE + '.',
       ),
       issue
-        ? 'The change claims to implement board card ' + issue + '. Read its acceptance criteria first - the card is the file ' + cardFile(issue) + ' - and review the diff against them: a change reviewed against no stated intent has not been reviewed.'
+        ? 'The change claims to implement board card ' + issue + '. Read its acceptance criteria first, with ' + cardRead(issue) + ', and review the diff against them: a change reviewed against no stated intent has not been reviewed.'
         : 'No issue was named, so there is no card and no acceptance criteria to review against. Say so in your report and review against the code as it stands.',
       designBrief(issue),
       'Run each gate in the gates block of the main checkout\'s AGENTS.md once, at ' + reviewedHead + ' in ' + checkoutPath + ', as your instructions say. Yours is this round\'s one independent run of the project\'s gates: ' + (narrow ? 'no mechanical stage ran this round.' : 'the mechanical pass ran lint and smells only.') + ' Report each gate you ran in gates as your gate Done bullet without the dash, `gate: <command> - exit <code> - <passed> passed, <failed> failed`, with <command> starting with the command exactly as the gates block declares it: a leading `cd <dir> &&` is fine, and a line that does not start with a declared command is never matched to one. A gate counts as run only from a line whose command is the whole declared command, with at most one note in brackets after it such as (rerun); a rerun narrowed to a test file or name is fine to report beside it, but on its own it does not count as the gate having run. Report each declared gate you could not run in gatesNotRun with why.',

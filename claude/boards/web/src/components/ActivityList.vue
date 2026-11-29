@@ -46,7 +46,7 @@ const entries = computed<Entry[]>(() => {
     key: `r${r.release}`,
     dot: r.state === 'passed' ? 'var(--cd-logbook)' : r.state === 'running' ? 'var(--cd-anytime)' : 'var(--cd-upcoming)',
     title: `Release test run, ${r.tag}: ${r.state}`,
-    body: `Commit ${r.commit.slice(0, 12)}.`,
+    body: `Commit ${r.commit.slice(0, 12)}.${r.machine ? ` On ${r.machine}${r.here ? ', this machine' : ''}.` : ''}`,
     time: '',
     release: r.release,
   }));

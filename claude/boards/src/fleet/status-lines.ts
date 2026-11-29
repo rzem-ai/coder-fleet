@@ -83,8 +83,9 @@ function boardFacts(cwd: string, env: Env, focus: string | null): StatusLinesFac
 		next: takeNext(board)?.id ?? null,
 		blockedByHuman: listCards(board).filter((f) => f.card.column === "Blocked by Human").length,
 		focus,
-		// The web UI runs on this machine only for a board on it.
-		web: host ? null : runningWeb(board.config.prefix, env),
+		// The web UI's server runs on this machine, for a board on a boards
+		// host too.
+		web: runningWeb(board.config.prefix, env),
 		remote: remoteFacts(host),
 	};
 }

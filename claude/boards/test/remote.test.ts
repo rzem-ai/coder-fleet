@@ -130,6 +130,10 @@ async function serve(port = 0): Promise<Service> {
 }
 
 const service = await serve();
+
+// A spec whose one challenge is resolved, so the challenge gate passes and
+// closes it.
+const SPEC = "# RR-1\n\nWhy.\n\n## Challenges (spec-editor)\n\n- C1 [must resolve] [resolved] Say why.\n\n## Acceptance criteria\n\n0. It works.\n";
 let serviceLog = "";
 
 describe("boards remote set (the setting)", () => {
@@ -276,10 +280,33 @@ describe("with the setting, every surface uses the host's board (criterion 0)", 
 		expect(typeof facts.next).toBe("string");
 	});
 
-	it("refuses the web UI rather than serve this machine's disk", () => {
-		const r = mcp(a, "board_web", {});
-		expect(r.isError).toBe(true);
-		expect(r.text).toContain("the web UI for a board on a host arrives with CF-51.4, so it was not started here");
+	// CF-51.4 criterion 0.
+	it("keeps specs and run articles on the host, written and read from either machine through the tools and the CLI", () => {
+		const where = `on the boards host 127.0.0.1 (${service.url})`;
+		expect(mcp(a, "spec_write", { issue: "RR-1", text: SPEC })).toEqual({ text: `Wrote the spec RR-1.md on the board RR, ${where}.`, isError: false });
+		expect(readFileSync(join(host.boardsRoot, "RR", "specs", "RR-1.md"), "utf8")).toBe(SPEC);
+		expect(mcp(b, "spec_read", { issue: "RR-1" })).toEqual({ text: SPEC, isError: false });
+		expect(mcp(b, "spec_list", {}).text).toBe("RR-1.md");
+		expect(run(b, ["spec", "read", "RR-1"])).toMatchObject({ code: 0, out: SPEC, err: "" });
+		expect(run(b, ["article", "write", "2026-11-30-coder-RR-1.md"], "# Run\n")).toMatchObject({ code: 0, err: "" });
+		expect(mcp(a, "run_article_append", { name: "2026-11-30-reviewer-RR-1-progress.log", line: "gates start" }).isError).toBe(false);
+		expect(run(a, ["article", "append", "2026-11-30-reviewer-RR-1-progress.log", "gates", "finish"]).code).toBe(0);
+		expect(mcp(a, "run_article_list", {}).text).toBe("2026-11-30-coder-RR-1.md\n2026-11-30-reviewer-RR-1-progress.log");
+		expect(mcp(b, "run_article_read", { name: "2026-11-30-coder-RR-1.md" }).text).toBe("# Run\n");
+		expect(readFileSync(join(host.boardsRoot, "RR", "runs", "2026-11-30-reviewer-RR-1-progress.log"), "utf8")).toMatch(/^\S+Z gates start\n\S+Z gates finish\n$/);
+		expect(mcp(a, "spec_read", { issue: "RR-404" })).toEqual({ text: `No spec RR-404.md on the board RR, ${where}`, isError: true });
+	});
+
+	it("runs the challenge gate on the host's spec, closing it in place there", () => {
+		const p = Bun.spawnSync(["bun", "--no-env-file", CLI, "fleet", "challenge-gate", "run", "RR-1"], { cwd: a.repo, env: a.env, stdout: "pipe", stderr: "pipe" });
+		const out = p.stdout.toString();
+		seen.push(out, p.stderr.toString());
+		expect(p.exitCode).toBe(0);
+		expect(out).toContain("verdict\tpass\nreason\tresolved\n");
+		expect(out).toContain("spec\tRR-1.md on the boards host 127.0.0.1\n");
+		const head = a.world.git(a.repo, "rev-parse", "HEAD");
+		expect(out).toContain(`closed\t${head}`);
+		expect(readFileSync(join(host.boardsRoot, "RR", "specs", "RR-1.md"), "utf8")).toContain(`## Challenges (spec-editor): closed in ${head}`);
 	});
 
 	it("writes no board directory on either client", () => {
@@ -319,7 +346,13 @@ describe("with the host unreachable (criterion 2)", () => {
 	it("reads the last copy fetched, saying how old it is", async () => {
 		listed = run(a, ["list"]).out;
 		expect(mcp(a, "card_read", { id: "RR-1" }).isError).toBe(false);
+		const spec = mcp(a, "spec_read", { issue: "RR-1" }).text;
 		serviceLog = await service.stop();
+		const offlineSpec = mcp(a, "spec_read", { issue: "RR-1" });
+		expect(offlineSpec.isError).toBe(false);
+		expect(offlineSpec.text.startsWith(`${spec}\n\nThe boards host 127.0.0.1 can't be reached`)).toBe(true);
+		expect(offlineSpec.text).toContain("this shows the last copy of the board fetched from it");
+		expect(run(a, ["spec", "read", "RR-1"]).out).toBe(spec);
 		const r = run(a, ["list"]);
 		expect(r.code).toBe(0);
 		expect(r.out).toBe(listed);
@@ -350,6 +383,8 @@ describe("with the host unreachable (criterion 2)", () => {
 			["card_file", { title: "never" }],
 			["card_comment", { id: "RR-1", text: "never" }],
 			["card_tick", { id: "RR-1", list: "criteria", n: 0 }],
+			["spec_write", { issue: "RR-1", text: "never" }],
+			["run_article_append", { name: "never.log", line: "never" }],
 		] as const) {
 			const r = mcp(a, tool, args);
 			expect(r.isError).toBe(true);

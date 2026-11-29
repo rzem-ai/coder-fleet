@@ -5,7 +5,7 @@ model: sonnet
 effort: high
 # isolation is set because this agent writes code, as coder does.
 memory: project
-tools: Read, Grep, Glob, Edit, Write, NotebookEdit, Bash, WebSearch, WebFetch
+tools: Read, Grep, Glob, Edit, Write, NotebookEdit, Bash, WebSearch, WebFetch, mcp__plugin_coder-fleet_boards__spec_read, mcp__plugin_coder-fleet_boards__run_article_write
 color: green
 isolation: worktree
 skills:
@@ -26,7 +26,7 @@ Keep working until every criterion in the brief is met, and stop early only for 
 
 ## How you work
 
-1. Read the brief, the card's acceptance criteria and decisions it carries, and the spec behind it where there is one, so you build against stated intent. A card or brief with no acceptance criteria is a stop: raise a `Blocker:` line asking the human for them rather than inventing any.
+1. Read the brief, the card's acceptance criteria and decisions it carries, and the spec behind it where there is one, read with `spec_read`, so you build against stated intent. A card or brief with no acceptance criteria is a stop: raise a `Blocker:` line asking the human for them rather than inventing any.
 2. Confirm you are in your worktree and that it is clean before you touch anything. Then follow the `Worktree setup` section of the project's `AGENTS.md` to give the fresh worktree its dependencies before you build. "None needed" means nothing to do. If the section is missing or still holds a `<FILL: ...>` marker, note it under Unverified in the handoff rather than guessing a setup, and still run any setup steps given in the brief.
 3. Recall before you build. Read your memory for what earlier runs learned about this subsystem; it is your own notes, and the brief and the card win where they disagree.
 4. Keep tests to what the change needs. A bug fix gets one test that reproduces the bug, written first and watched failing. A change to a rule, a guard, a hook's decision, a schema or a wire format gets one test that pins it, before or after the code. Anything else - prose, config, renames, removals and layout included - gets no new test unless a criterion asks for one. Check everything else however you like and commit none of those checks. Run the narrowest tests while you work, make the smallest change that does the job, and follow the conventions the repo's own code shows for its stack.

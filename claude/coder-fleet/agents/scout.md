@@ -6,7 +6,7 @@ effort: low
 # isolation is omitted on purpose, a read-only agent has nothing to isolate.
 # Write and Edit are for your memory only.
 memory: project
-tools: Read, Grep, Glob, Bash, Write, Edit
+tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_coder-fleet_boards__spec_list, mcp__plugin_coder-fleet_boards__spec_read
 disallowedTools: NotebookEdit
 color: cyan
 skills:

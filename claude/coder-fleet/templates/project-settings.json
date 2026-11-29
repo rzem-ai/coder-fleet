@@ -10,8 +10,13 @@
   "permissions": {
     "allow": [
       "Read(~/.config/boards/**)",
-      "Edit(~/.config/boards/*/specs/**)",
-      "Edit(~/.config/boards/*/runs/**)"
+      "mcp__plugin_coder-fleet_boards__spec_list",
+      "mcp__plugin_coder-fleet_boards__spec_read",
+      "mcp__plugin_coder-fleet_boards__spec_write",
+      "mcp__plugin_coder-fleet_boards__run_article_list",
+      "mcp__plugin_coder-fleet_boards__run_article_read",
+      "mcp__plugin_coder-fleet_boards__run_article_write",
+      "mcp__plugin_coder-fleet_boards__run_article_append"
     ]
   },
   "extraKnownMarketplaces": {

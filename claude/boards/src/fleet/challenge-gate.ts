@@ -35,6 +35,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveBoard } from "../resolve.ts";
 import type { BoardStore } from "../storage.ts";
+import { remoteOf } from "../storage-remote.ts";
 import { agentDisabled, configRead, configRoot } from "./config.ts";
 import { run } from "./proc.ts";
 
@@ -345,7 +346,10 @@ function findSpec(store: BoardStore, issue: string): { name: string; path: strin
 	while (true) {
 		const name = `${ident}.md`;
 		const data = store.readDoc("specs", name);
-		if (data) return { name, path: join(store.location.specs, name), data };
+		// A board on a boards host keeps its specs there, so its spec is named
+		// by the host rather than by a path no session here can open.
+		const host = remoteOf(store);
+		if (data) return { name, path: host ? `${name} on the boards host ${host.host}` : join(store.location.specs, name), data };
 		if (!ident.includes(".")) return null;
 		ident = ident.slice(0, ident.lastIndexOf("."));
 	}

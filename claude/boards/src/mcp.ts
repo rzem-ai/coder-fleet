@@ -20,7 +20,9 @@ import { addComment, commentsOf } from "./comments.ts";
 import { addDependency, dependenciesDone, dependenciesOf, removeDependency } from "./dependencies.ts";
 import { clearFocus, focusBase, setFocus } from "./focus.ts";
 import { moveCard, takeNext } from "./moves.ts";
+import { appendPaperLine, listPapers, readPaper, specName, writePaper } from "./papers.ts";
 import type { Env } from "./paths.ts";
+import { readRemoteSetting } from "./remote-setting.ts";
 import { takeLastCopyNotice } from "./storage-remote.ts";
 import { startWebUI, webMessage } from "./web.ts";
 
@@ -98,6 +100,8 @@ const ID = { type: "string", description: "The card's id, for example XY-12 or X
 const N = { type: "integer", minimum: 0, description: "The item's number, counted from 0" };
 const LIST = { type: "string", enum: ["criteria", "dod"], description: "criteria (acceptance criteria) or dod (Definition of Done)" };
 const LIST_OR_ACTIONS = { type: "string", enum: ["criteria", "dod", "actions"], description: "criteria, dod or actions (Actions for Human)" };
+const SPEC = { type: "string", description: "The issue's id, for example XY-12, or the spec's file name, XY-12.md" };
+const RUN_NAME = { type: "string", description: "The file's name: letters, digits, `.`, `_` and `-`, for example 2026-11-29-coder-XY-12.md" };
 
 function schema(properties: Record<string, unknown>, required: string[] = []): Tool["inputSchema"] {
 	return { type: "object", properties, ...(required.length ? { required } : {}), additionalProperties: false };
@@ -279,6 +283,64 @@ export const MCP_TOOLS: readonly Tool[] = [
 		},
 	},
 	{
+		name: "spec_list",
+		description: "List the board's specs by file name, <issue>.md. Specs are kept by the board, on this machine or on its boards host, never in the repository.",
+		inputSchema: schema({}),
+		run(_args, ctx) {
+			const names = listPapers(requireBoard(ctx.cwd, ctx.env), "specs");
+			return names.length ? names.join("\n") : "The board has no specs.";
+		},
+	},
+	{
+		name: "spec_read",
+		description: "Read the spec for an issue: its text, from the board's specs, <issue>.md.",
+		inputSchema: schema({ issue: SPEC }, ["issue"]),
+		run(args, ctx) {
+			return readPaper(requireBoard(ctx.cwd, ctx.env), "specs", specName(str(args, "issue")));
+		},
+	},
+	{
+		name: "spec_write",
+		description: "Write the spec for an issue, replacing it whole: text is the spec's full markdown. The board keeps it as <issue>.md in its specs.",
+		inputSchema: schema({ issue: SPEC, text: { type: "string", description: "The whole spec, in markdown" } }, ["issue", "text"]),
+		run(args, ctx) {
+			return writePaper(requireBoard(ctx.cwd, ctx.env), "specs", specName(str(args, "issue")), str(args, "text"));
+		},
+	},
+	{
+		name: "run_article_list",
+		description: "List the board's run articles and progress logs by file name.",
+		inputSchema: schema({}),
+		run(_args, ctx) {
+			const names = listPapers(requireBoard(ctx.cwd, ctx.env), "runs");
+			return names.length ? names.join("\n") : "The board has no run articles.";
+		},
+	},
+	{
+		name: "run_article_read",
+		description: "Read a run article or progress log by its file name.",
+		inputSchema: schema({ name: RUN_NAME }, ["name"]),
+		run(args, ctx) {
+			return readPaper(requireBoard(ctx.cwd, ctx.env), "runs", str(args, "name"));
+		},
+	},
+	{
+		name: "run_article_write",
+		description: "Write a run article, replacing it whole: name is its file name, <date>-<agent>-<issue>.md, and text its full markdown.",
+		inputSchema: schema({ name: RUN_NAME, text: { type: "string", description: "The whole article, in markdown" } }, ["name", "text"]),
+		run(args, ctx) {
+			return writePaper(requireBoard(ctx.cwd, ctx.env), "runs", str(args, "name"), str(args, "text"));
+		},
+	},
+	{
+		name: "run_article_append",
+		description: "Add one line to a progress log, by its file name, <date>-<agent>-<issue>-progress.log, making the log if it is not there. The line is stamped with the current UTC time.",
+		inputSchema: schema({ name: RUN_NAME, line: { type: "string", description: "The line, without the time: for example `gates start`" } }, ["name", "line"]),
+		run(args, ctx) {
+			return appendPaperLine(requireBoard(ctx.cwd, ctx.env), "runs", str(args, "name"), str(args, "line"));
+		},
+	},
+	{
 		name: "board_web",
 		description: "Start the board's web UI on this machine, or reuse the one running, and return its address for the human. Only the human fills and orders Next, there.",
 		inputSchema: schema({}),
@@ -288,8 +350,24 @@ export const MCP_TOOLS: readonly Tool[] = [
 	},
 ];
 
-const INSTRUCTIONS =
-	"This is the repository's board, kept under ~/.config/boards. File, read, list and edit cards, tick their checklists, comment, add and tick Actions for Human and bind this checkout's focus with these tools. Never move a card's column but out of Draft into Backlog: the fleet's hooks, the gates and the human own every other move. Lists count from 0.";
+const TOOLS_SAY =
+	"File, read, list and edit cards, tick their checklists, comment, add and tick Actions for Human and bind this checkout's focus with these tools. Read and write specs with spec_list, spec_read and spec_write, and run articles and progress logs with run_article_list, run_article_read, run_article_write and run_article_append, never by editing files in the board's directory. Never move a card's column but out of Draft into Backlog: the fleet's hooks, the gates and the human own every other move. Lists count from 0.";
+
+// What the server tells the session about the board: where it is kept, from
+// the machine's boards host setting alone, so starting the server never waits
+// on the network, and what its tools are for.
+export function instructions(env: Env = process.env): string {
+	let setting: ReturnType<typeof readRemoteSetting> = null;
+	try {
+		setting = readRemoteSetting(env);
+	} catch {
+		// A refused setting reaches no board: the tools say so on each call.
+	}
+	const kept = setting
+		? `This is the repository's board, kept on the boards host ${setting.host} (${setting.url}), not on this machine: its cards, specs and run articles are reached only through these tools.`
+		: "This is the repository's board, kept under ~/.config/boards on this machine.";
+	return `${kept} ${TOOLS_SAY}`;
+}
 
 // One tool call: its text, or its error as a tool error. When a read in it
 // was answered from the last copy of a boards host's board, the text ends
@@ -312,7 +390,7 @@ export function callTool(name: string, args: Args, ctx: Context): { content: { t
 // Serves the tools over stdio until the client closes stdin.
 export async function serveMcp(cwd: string, env: Env = process.env): Promise<void> {
 	const ctx: Context = { cwd, env, holder: process.ppid };
-	const server = new Server({ name: "boards", version: "0.0.0" }, { capabilities: { tools: {} }, instructions: INSTRUCTIONS });
+	const server = new Server({ name: "boards", version: "0.0.0" }, { capabilities: { tools: {} }, instructions: instructions(env) });
 	server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		tools: MCP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
 	}));

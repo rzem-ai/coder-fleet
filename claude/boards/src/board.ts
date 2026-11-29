@@ -60,6 +60,16 @@ export function noBoardMessage(res: Resolution | null): string {
 	return `This repo has no board yet. Ask the human to create one: they run \`${CLI_COMMAND} init\` from inside this repo, which asks for the board's id prefix. Until then there is nothing to read or write.`;
 }
 
+// The board with `prefix` among the boards this environment reaches, as a
+// process started by the board opens a board on a boards host, which has no
+// directory on this machine: a held test run and the web UI's server.
+export function boardByPrefix(prefix: string, env: Env = process.env): Board {
+	const root = boardsStore(env);
+	const config = root.listBoards().find((c) => c.prefix === prefix);
+	if (!config) throw new Error(`No board ${prefix} among the boards this machine reaches`);
+	return boardOf(root.board(config), config);
+}
+
 export function openBoard(cwd: string, env: Env = process.env): Board | null {
 	const res = resolveBoard(cwd, env);
 	if (!res?.found) return null;

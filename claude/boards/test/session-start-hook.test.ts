@@ -34,8 +34,10 @@ function hook(cwd: string, source: string, sessionId: string): string {
 const REMINDERS =
 	"This repo has a board. Before starting work, check it: take the top card in Next, or the card this checkout is bound to.\n" +
 	"Before you stop, reconcile the board: tick what you finished, comment on what you didn't, and raise a `Blocker:` line for anything only the human can decide.";
-// CF-1.5: the context names the board's directory, where specs live.
-const withDir = (dir: string) => `${REMINDERS}\nThe board's directory is ${dir}: a spec is specs/<issue>.md there.`;
+// CF-1.5: the context names the board's directory; CF-51.4: and the tools
+// its specs and run articles are read and written with.
+const withDir = (dir: string) =>
+	`${REMINDERS}\nThe board's directory is ${dir}. Read and write its specs with the board's spec_read and spec_write tools, and run articles and progress logs with its run_article_* tools, never by editing files in its directory.`;
 
 describe("the SessionStart hook", () => {
 	it("in a repo with a board, gives both reminders at startup and again after compaction", () => {
