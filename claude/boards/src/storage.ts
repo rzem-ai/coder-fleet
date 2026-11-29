@@ -19,7 +19,8 @@ import { RemoteBoards } from "./storage-remote.ts";
 // under a lock, the work is an operation here, which the implementation
 // performs atomically on its own side: a card change is a named
 // CardMutation, numbering is allocateId, and the releases lock is held only
-// inside claimRelease, finishRelease and restartVanishedRuns.
+// inside claimRelease, finishRelease, restartVanishedRuns, holdRun and
+// recordRun.
 //
 // No operation takes an environment: the caller's environment holds its
 // secrets, and a remote implementation would send it to the host. The local

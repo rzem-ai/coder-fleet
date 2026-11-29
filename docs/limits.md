@@ -38,7 +38,9 @@ What the fleet deliberately does not enforce or cover. Each item is a gap that w
 
 **The last copy is old and is said to be.** While the host can't be reached, a client answers reads from the last copy it fetched, and says how old it is; a card filed or moved elsewhere since is not in it. Every write is refused, so nothing is lost, but a hook that would have moved a card, bound an agent or run the card gate in that time does not, and nothing replays it once the host is back: the lead reconciles the board by hand. A write whose connection failed after it was sent may or may not have been made, and the client says so rather than guess or retry.
 
-**On a board on a host, release test runs, the web UI and specs wait for CF-51.4.** A client starts, restarts and finishes no release test run for a board on a host and says so in one line; `boards web` refuses; and the board's specs and run articles are files on the host that a client's agents can't read.
+**A release run whose machine goes away waits out its lease.** On a board on a host, a release's tests run on the machine that claimed it (CF-51.4). When that machine sleeps or drops off the network, nothing runs the release until its lease, ten minutes without a renewal by the host's clock, has run out and a session starts on another machine whose checkout has the tagged commit on its base branch, which then takes the run over and starts it again from the top. A runner that wakes after losing its claim stops its command and records nothing; what it wrote to the run's log until then stays there. Output the host could not be sent while it was down is sent once it answers, and output whose write may already have been made is dropped rather than sent twice, so a log can have a gap but never a repeat.
+
+**Specs and run articles travel as text.** The board's spec and run article tools read and write text, so a screenshot or other file a run names stays on the machine that made it, outside the board.
 
 ## Agent scoping and the push and release settings
 
