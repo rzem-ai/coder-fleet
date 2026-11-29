@@ -360,4 +360,15 @@ describe("the test gate (32 to 37)", () => {
 		expect(w.cli(repo, ["run-log", run]).out).toContain("so it starts again");
 		expect(existsSync(worktreeOf(run))).toBe(false);
 	}, 30_000);
+
+	it("ends a run on its command's exit, though a background child still holds its output open, with its output in one ordered stream", async () => {
+		const id = cardIn("Done");
+		commitTest("sleep 30 & echo started; echo to-stderr >&2; echo after");
+		release("v5.0.0", `v5.0.0\n\nCards: ${id}`);
+		postBash("git push origin v5.0.0");
+		const fin = await until("v5.0.0", () => finished("v5.0.0"), 8_000);
+		expect(fin).toMatchObject({ result: "passed", released: [id] });
+		const run = String(events("release-started").find((e) => e.tag === "v5.0.0")?.run);
+		expect(w.cli(repo, ["run-log", run]).out).toMatch(/started\nto-stderr\nafter\n/);
+	}, 20_000);
 });

@@ -476,9 +476,13 @@ export async function runRelease(boardDir: string, release: string, env: Env = p
 				throw new Error(notStarted);
 			}
 			// Its output goes to the log as it comes, through the board's store.
-			const p = Bun.spawn(["sh", "-c", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-			await Promise.all([pipeTo(p.stdout, log), pipeTo(p.stderr, log)]);
+			// The outer shell points stderr at stdout and then becomes
+			// `sh -c <command>`, so both reach the log as one ordered stream, as
+			// they did when both were the one log file.
+			const p = Bun.spawn(["sh", "-c", 'exec 2>&1; exec sh -c "$1"', "sh", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+			const copy = copyUntilExit(p.stdout, log);
 			exit = await p.exited;
+			await copy.drain();
 		} catch (e) {
 			log(`\nThe run could not finish: ${(e as Error).message}\n`);
 		} finally {
@@ -498,9 +502,30 @@ export async function runRelease(boardDir: string, release: string, env: Env = p
 	board.store.finishRelease({ release, outcome, output, ...(reason !== undefined ? { reason } : {}) });
 }
 
-// Each chunk of a stream to `write`, byte for byte, as it arrives.
-async function pipeTo(stream: ReadableStream<Uint8Array>, write: (data: Uint8Array) => void): Promise<void> {
-	for await (const chunk of stream) write(chunk);
+// How long a run's output is still read once its command has exited.
+const DRAIN_MS = 500;
+
+// Copies each chunk of a stream to `write`, byte for byte, as it arrives.
+// The run ends on its command's exit, not the stream's end: a background
+// child that inherited the output keeps the pipe open as long as it lives,
+// so once the command exits, `drain` reads what is left for DRAIN_MS and
+// then stops reading.
+function copyUntilExit(stream: ReadableStream<Uint8Array>, write: (data: Uint8Array) => void): { drain: () => Promise<void> } {
+	const reader = stream.getReader();
+	const copied = (async () => {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) return;
+			write(value);
+		}
+	})().catch(() => {});
+	return {
+		drain: async () => {
+			await Promise.race([copied, Bun.sleep(DRAIN_MS)]);
+			await reader.cancel().catch(() => {});
+			await copied;
+		},
+	};
 }
 
 // A `git push` anywhere in a shell command: a simple command holding a `git`
