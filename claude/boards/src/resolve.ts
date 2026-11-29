@@ -1,8 +1,10 @@
-import { existsSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { type BoardConfig, readConfig } from "./config.ts";
+import { existsSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import type { BoardConfig } from "./config.ts";
 import { type BoardKey, makeKey, normaliseRemote } from "./key.ts";
-import { type BoardPaths, boardPaths, boardsRoot, type Env } from "./paths.ts";
+import type { BoardPaths, Env } from "./paths.ts";
+import { boardsStore, type BoardStore } from "./storage.ts";
+import { boardOf } from "./storage-local.ts";
 
 export interface Checkout {
 	commonDir: string; // the shared git directory, real path: the same from the main checkout and every worktree
@@ -28,37 +30,26 @@ export function keysFor(checkout: Checkout): { url: BoardKey | null; path: Board
 	return { url: remote ? makeKey("url", remote) : null, path: makeKey("path", checkout.commonDir) };
 }
 
-// A board's directory is named by its prefix. A directory there is a board
-// when it holds a config.yml whose prefix is the directory's name; one whose
-// config cannot be read is skipped, so a broken board elsewhere never stops
-// this repo's. There is no index: every resolve reads the configs, so nothing
-// can go stale.
+// Every board under the boards root, as its store lists them (a board's
+// directory named by its prefix, holding a config.yml with that prefix; one
+// whose config cannot be read is skipped, so a broken board elsewhere never
+// stops this repo's). There is no index: every resolve reads the configs, so
+// nothing can go stale.
 export interface Found {
 	paths: BoardPaths;
 	config: BoardConfig;
+	store: BoardStore;
 }
 
 export function scanBoards(env: Env = process.env): Found[] {
-	const root = boardsRoot(env);
-	if (!existsSync(root)) return [];
-	const out: Found[] = [];
-	for (const name of readdirSync(root).sort()) {
-		const paths = boardPaths(join(root, name));
-		if (!existsSync(paths.config)) continue;
-		try {
-			const config = readConfig(paths);
-			if (config.prefix === name) out.push({ paths, config });
-		} catch {
-			// unreadable: not a board this resolve can use
-		}
-	}
-	return out;
+	const root = boardsStore(env);
+	return root.listBoards().map((config) => boardOf(root.board(config), config));
 }
 
 function findByKey(boards: Found[], key: BoardKey): Found | null {
 	const hits = boards.filter((b) => b.config.keyKind === key.kind && b.config.key === key.value);
 	if (hits.length > 1) {
-		throw new Error(`Two boards claim ${key.value}: ${hits.map((h) => h.paths.dir).join(" and ")}. Delete one by hand.`);
+		throw new Error(`Two boards claim ${key.value}: ${hits.map((h) => h.store.location.dir).join(" and ")}. Delete one by hand.`);
 	}
 	return hits[0] ?? null;
 }
@@ -84,7 +75,7 @@ export function resolveBoard(cwd: string, env: Env = process.env): Resolution | 
 	const boards = scanBoards(env);
 	const byPath = findByKey(boards, path);
 	const byUrl = url ? findByKey(boards, url) : null;
-	if (url && byUrl) return { key: url, found: byUrl, ...(byPath ? { shadowed: byPath.paths.dir } : {}) };
+	if (url && byUrl) return { key: url, found: byUrl, ...(byPath ? { shadowed: byPath.store.location.dir } : {}) };
 	if (byPath) return { key: path, found: byPath };
 	return { key: url ?? path, found: null };
 }

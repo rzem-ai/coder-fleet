@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Board, boardAt } from "./board.ts";
 import { cardExists, idPattern, readCard } from "./cards.ts";
 import { addComment } from "./comments.ts";
 import { appendEvent, type LoggedEvent, readEvents } from "./events.ts";
-import { alive, withLock } from "./lock.ts";
+import { alive } from "./lock.ts";
 import { MoveRefused, moveCard, returnFromBlock } from "./moves.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { selfCommand } from "./self.ts";
@@ -63,8 +63,7 @@ export function cardsLine(message: string): string[] | null {
 
 // The project's test command, from config.yml now, so an edit counts at once.
 export function testCommand(board: Board): string | null {
-	const cfg = Bun.YAML.parse(readFileSync(board.paths.config, "utf8")) as Record<string, unknown> | null;
-	const t = cfg?.test;
+	const t = board.store.readConfig().test;
 	return typeof t === "string" && t.trim() ? t : null;
 }
 
@@ -94,8 +93,12 @@ export function releaseTest(board: Board, gitDir: string, commit: string, env: E
 	return shown.ok ? suiteLine(shown.out.toString()) : null;
 }
 
-export function logPath(board: Board, release: string): string {
-	return join(board.paths.testRuns, `${release}.log`);
+// Where a run's log is, as the trail, `runs` and the session name it: a
+// string for messages, never opened. The log is read and written only
+// through the board's store, and test/storage-boundary.test.ts refuses this
+// next to a filesystem call.
+function logPath(board: Board, release: string): string {
+	return join(board.store.location.testRuns, `${release}.log`);
 }
 
 // Where a run's temporary worktree is cut: under the user's private state
@@ -118,10 +121,6 @@ function baseBranch(cwd: string, env: Env): string | null {
 
 function onBase(cwd: string, env: Env, commit: string, base: string): boolean {
 	return git(cwd, env, ["merge-base", "--is-ancestor", commit, `refs/heads/${base}`]).ok;
-}
-
-function releasesLock(board: Board): string {
-	return join(board.paths.locks, "releases.lock");
 }
 
 function newReleaseId(): string {
@@ -200,10 +199,10 @@ function commonDir(cwd: string, env: Env): string | null {
 	return r.ok ? r.out.toString().trim() || null : null;
 }
 
-type ReleaseEvent = LoggedEvent & { release: string; tag: string; tagObject: string; commit: string; gitDir: string; cards: string[]; run?: string };
+export type ReleaseEvent = LoggedEvent & { release: string; tag: string; tagObject: string; commit: string; gitDir: string; cards: string[]; run?: string };
 
-function releases(board: Board): { started: ReleaseEvent[]; finished: Set<string>; events: LoggedEvent[] } {
-	const events = readEvents(board.paths);
+export function releases(board: Board): { started: ReleaseEvent[]; finished: Set<string>; events: LoggedEvent[] } {
+	const events = readEvents(board);
 	return {
 		events,
 		started: events.filter((e): e is ReleaseEvent => e.event === "release-started"),
@@ -214,7 +213,7 @@ function releases(board: Board): { started: ReleaseEvent[]; finished: Set<string
 // The tag objects claimed by a release. A release whose run could not start
 // gives its claim back, so a later session start tries the tag again.
 export function claimedTags(board: Board): Set<string> {
-	const events = readEvents(board.paths);
+	const events = readEvents(board);
 	const unstarted = new Set(events.filter((e) => e.event === "release-finished" && e.result === "not started").map((e) => String(e.release)));
 	return new Set(events.filter((e): e is ReleaseEvent => e.event === "release-started" && !unstarted.has(String(e.release))).map((e) => e.tagObject));
 }
@@ -232,7 +231,7 @@ function greenRun(events: LoggedEvent[], commit: string): string | null {
 // Starts the run's process, detached from this one: it outlives the hook
 // and the session, and writes its own result. Returns its pid.
 function spawnRunner(board: Board, release: string, env: Env): number {
-	const self = selfCommand(["test-runner", board.paths.dir, release], cleanEnv(env));
+	const self = selfCommand(["test-runner", board.store.location.dir, release], cleanEnv(env));
 	const [program = process.execPath, ...args] = self.argv;
 	const child = spawn(program, args, {
 		detached: true,
@@ -245,22 +244,27 @@ function spawnRunner(board: Board, release: string, env: Env): number {
 	return child.pid ?? 0;
 }
 
-function startRun(board: Board, rel: ReleaseEvent, env: Env, restart: boolean, actor?: string): void {
+// Starts a release's run and records it. The board's store calls this,
+// holding the releases lock (claimRelease, restartVanishedRuns in
+// src/storage-local.ts), so a run claimed is recorded as started before
+// anyone looks for a vanished one.
+export function startRun(board: Board, rel: ReleaseEvent, env: Env, restart: boolean, actor?: string): void {
 	const log = logPath(board, rel.release);
-	if (restart) appendFileSync(log, `\n--- ${new Date().toISOString()}: the run's process had gone without a result, so it starts again\n`);
+	if (restart) board.store.appendRunLog(rel.release, `\n--- ${new Date().toISOString()}: the run's process had gone without a result, so it starts again\n`);
 	const pid = spawnRunner(board, rel.release, env);
-	appendEvent(board.paths, { event: "test-run-started", source: "hook", run: rel.release, release: rel.release, commit: rel.commit, pid, log, ...(restart ? { restart: true } : {}), ...(actor ? { actor } : {}) });
+	appendEvent(board, { event: "test-run-started", source: "hook", run: rel.release, release: rel.release, commit: rel.commit, pid, log, ...(restart ? { restart: true } : {}), ...(actor ? { actor } : {}) });
 }
 
 function list(ids: string[]): string {
 	return ids.join(", ");
 }
 
-// Applies a release's result to its cards and records it. The caller holds the
-// releases lock. Returns the release's result in a sentence or two.
+// Applies a release's result to its cards and records it. The board's store
+// calls this holding the releases lock (claimRelease, finishRelease in
+// src/storage-local.ts). Returns the release's result in a sentence or two.
 type Outcome = "passed" | "failed" | "not started";
 
-function finishRelease(board: Board, rel: ReleaseEvent, outcome: Outcome, output: string, actor?: string, reason?: string, untested = false): string {
+export function finishReleaseNow(board: Board, rel: ReleaseEvent, outcome: Outcome, output: string, actor?: string, reason?: string, untested = false): string {
 	const passed = outcome === "passed";
 	const released: string[] = [];
 	const blocked: string[] = [];
@@ -305,7 +309,7 @@ function finishRelease(board: Board, rel: ReleaseEvent, outcome: Outcome, output
 		}
 	}
 	const result = rel.run ? outcome : "nothing to move";
-	appendEvent(board.paths, { event: "release-finished", source: "hook", release: rel.release, tag: rel.tag, commit: rel.commit, result, ...(reason ? { reason } : {}), released, blocked, returned, stayed, ...(actor ? { actor } : {}) });
+	appendEvent(board, { event: "release-finished", source: "hook", release: rel.release, tag: rel.tag, commit: rel.commit, result, ...(reason ? { reason } : {}), released, blocked, returned, stayed, ...(actor ? { actor } : {}) });
 	const parts = [`Release ${rel.tag} (${rel.commit.slice(0, 12)})`];
 	if (!rel.run) parts.push("names no card in Done or Blocked, so it runs no tests and moves nothing.");
 	else if (outcome === "not started") parts.push(`could not start its test run, so it moved nothing: ${reason}.`);
@@ -316,26 +320,28 @@ function finishRelease(board: Board, rel: ReleaseEvent, outcome: Outcome, output
 	return parts.join(" ");
 }
 
-// Claims a pushed tag and starts its test gate, under the board-wide releases
-// lock so two hooks never claim the same tag. Returns what it did, or null
-// when another hook had already claimed it.
+// Claims a pushed tag and starts its test gate. The claim, and the finish or
+// the run's start that follows it, are one operation of the board's store
+// (claimRelease), taken under the board-wide releases lock so two hooks never
+// claim the same tag. Returns what it did, or null when another hook had
+// already claimed it.
 function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: string }, env: Env, actor?: string): string | null {
-	return withLock(releasesLock(board), `The releases of ${board.config.prefix}`, actor, () => {
-		const { started, events } = releases(board);
-		if (claimedTags(board).has(t.object)) return null;
-		const columns = t.cards.map((id) => {
-			try {
-				return cardExists(board, id) ? readCard(board, id).card.column : null;
-			} catch {
-				return null;
-			}
-		});
-		const movable = columns.some((c) => c === "Done" || c === "Blocked");
-		const green = greenRun(events, t.commit);
-		const command = releaseTest(board, t.gitDir, t.commit, env);
-		const release = newReleaseId();
-		const run = movable ? (green ?? release) : undefined;
-		const rel = appendEvent(board.paths, {
+	const { events } = releases(board);
+	if (claimedTags(board).has(t.object)) return null;
+	const columns = t.cards.map((id) => {
+		try {
+			return cardExists(board, id) ? readCard(board, id).card.column : null;
+		} catch {
+			return null;
+		}
+	});
+	const movable = columns.some((c) => c === "Done" || c === "Blocked");
+	const green = greenRun(events, t.commit);
+	const command = releaseTest(board, t.gitDir, t.commit, env);
+	const release = newReleaseId();
+	const run = movable ? (green ?? release) : undefined;
+	const claimed = board.store.claimRelease(
+		{
 			event: "release-started",
 			source: "hook",
 			release,
@@ -346,20 +352,20 @@ function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: st
 			cards: t.cards,
 			...(run ? { run } : {}),
 			...(actor ? { actor } : {}),
-		}) as ReleaseEvent;
-		if (!run) return finishRelease(board, rel, "failed", "", actor);
-		if (green) return finishRelease(board, rel, "passed", "", actor);
-		if (!command) return finishRelease(board, rel, "passed", "", actor, undefined, true);
-		startRun(board, rel, env, false, actor);
-		const stays = t.cards.filter((_, i) => columns[i] !== "Done" && columns[i] !== "Blocked");
-		return [
-			`Release ${t.tag}: the test gate is running \`${command}\` in the background against ${t.commit.slice(0, 12)}, for ${list(t.cards)}.`,
-			`Its log is ${logPath(board, release)}, or \`runs\` and \`run-log ${release}\` in the board's CLI.`,
-			stays.length ? `${list(stays)} ${stays.length > 1 ? "are" : "is"} not in Done, so ${stays.length > 1 ? "they stay" : "it stays"} where ${stays.length > 1 ? "they are" : "it is"}.` : "",
-		]
-			.filter(Boolean)
-			.join(" ");
-	});
+		},
+		!run ? { finish: "failed" } : green ? { finish: "passed" } : !command ? { finish: "untested" } : { startRun: true },
+		actor,
+	);
+	if (!claimed) return null;
+	if (claimed.finished !== undefined) return claimed.finished;
+	const stays = t.cards.filter((_, i) => columns[i] !== "Done" && columns[i] !== "Blocked");
+	return [
+		`Release ${t.tag}: the test gate is running \`${command}\` in the background against ${t.commit.slice(0, 12)}, for ${list(t.cards)}.`,
+		`Its log is ${logPath(board, release)}, or \`runs\` and \`run-log ${release}\` in the board's CLI.`,
+		stays.length ? `${list(stays)} ${stays.length > 1 ? "are" : "is"} not in Done, so ${stays.length > 1 ? "they stay" : "it stays"} where ${stays.length > 1 ? "they are" : "it is"}.` : "",
+	]
+		.filter(Boolean)
+		.join(" ");
 }
 
 // After a push in a session, and at every session start: starts the test gate
@@ -410,19 +416,23 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 // At every session start: a release still waiting on its run, whose process
 // has gone without a result, gets its run started again. Returns a line per
 // restart.
-export function restartVanishedRuns(board: Board, env: Env = process.env, actor?: string): string[] {
-	return withLock(releasesLock(board), `The releases of ${board.config.prefix}`, actor, () => {
-		const { started, finished, events } = releases(board);
-		const lines: string[] = [];
-		for (const rel of started) {
-			if (rel.run !== rel.release || finished.has(rel.release)) continue;
-			const last = events.filter((e) => e.event === "test-run-started" && e.run === rel.release).at(-1);
-			if (last && typeof last.pid === "number" && last.pid > 0 && alive(last.pid)) continue;
-			startRun(board, rel, env, true, actor);
-			lines.push(`Release ${rel.tag}'s test run had stopped without a result, so it was started again; its log is ${logPath(board, rel.release)}.`);
-		}
-		return lines;
-	});
+export function restartVanishedRuns(board: Board, actor?: string): string[] {
+	return board.store.restartVanishedRuns(actor);
+}
+
+// The work of restartVanishedRuns, which the board's store does holding the
+// releases lock, with the environment the board was opened with.
+export function restartVanishedNow(board: Board, env: Env, actor?: string): string[] {
+	const { started, finished, events } = releases(board);
+	const lines: string[] = [];
+	for (const rel of started) {
+		if (rel.run !== rel.release || finished.has(rel.release)) continue;
+		const last = events.filter((e) => e.event === "test-run-started" && e.run === rel.release).at(-1);
+		if (last && typeof last.pid === "number" && last.pid > 0 && alive(last.pid)) continue;
+		startRun(board, rel, env, true, actor);
+		lines.push(`Release ${rel.tag}'s test run had stopped without a result, so it was started again; its log is ${logPath(board, rel.release)}.`);
+	}
+	return lines;
 }
 
 function removeWorktree(gitDir: string, dir: string, env: Env): void {
@@ -442,12 +452,11 @@ function tail(text: string, lines: number): string {
 // applies the result to the release's cards. A run whose result is already
 // recorded only applies it.
 export async function runRelease(boardDir: string, release: string, env: Env = process.env): Promise<void> {
-	const board = boardAt(boardDir);
+	const board = boardAt(boardDir, env);
 	const rel = releases(board).started.find((e) => e.release === release && e.run === release);
 	if (!rel) throw new Error(`No release ${release} waiting on a run on ${board.config.prefix}`);
-	const log = logPath(board, release);
-	mkdirSync(board.paths.testRuns, { recursive: true });
-	let result = runResult(readEvents(board.paths), release);
+	const log = (data: string | Uint8Array) => board.store.appendRunLog(release, data);
+	let result = runResult(readEvents(board), release);
 	if (!result) {
 		const command = releaseTest(board, rel.gitDir, rel.commit, env);
 		const dir = runDir(board, release, env);
@@ -455,10 +464,10 @@ export async function runRelease(boardDir: string, release: string, env: Env = p
 		// Why the test command never ran, when it did not: that is no test
 		// failure, so the cards stay where they are.
 		let notStarted: string | null = null;
-		appendFileSync(log, `Release ${rel.tag}, commit ${rel.commit}, cards ${list(rel.cards)}\nStarted ${new Date().toISOString()} in ${dir}: ${command ?? "(no test command)"}\n\n`);
+		log(`Release ${rel.tag}, commit ${rel.commit}, cards ${list(rel.cards)}\nStarted ${new Date().toISOString()} in ${dir}: ${command ?? "(no test command)"}\n\n`);
 		try {
 			if (!command) {
-				notStarted = `no test command is set as \`test:\` in ${board.paths.config}`;
+				notStarted = `no test command is set as \`test:\` in ${board.store.location.config}`;
 				throw new Error(notStarted);
 			}
 			removeWorktree(rel.gitDir, dir, env);
@@ -468,32 +477,59 @@ export async function runRelease(boardDir: string, release: string, env: Env = p
 				notStarted = `the commit could not be checked out in a temporary worktree: ${add.err}`;
 				throw new Error(notStarted);
 			}
-			const fd = openSync(log, "a");
-			try {
-				const p = Bun.spawn(["sh", "-c", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: fd, stderr: fd });
-				exit = await p.exited;
-			} finally {
-				closeSync(fd);
-			}
+			// Its output goes to the log as it comes, through the board's store.
+			// The outer shell points stderr at stdout and then becomes
+			// `sh -c <command>`, so both reach the log as one ordered stream, as
+			// they did when both were the one log file.
+			const p = Bun.spawn(["sh", "-c", 'exec 2>&1; exec sh -c "$1"', "sh", command], { cwd: dir, env: cleanEnv(env), stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+			const copy = copyUntilExit(p.stdout, log);
+			exit = await p.exited;
+			await copy.drain();
 		} catch (e) {
-			appendFileSync(log, `\nThe run could not finish: ${(e as Error).message}\n`);
+			log(`\nThe run could not finish: ${(e as Error).message}\n`);
 		} finally {
 			removeWorktree(rel.gitDir, dir, env);
 		}
 		if (notStarted) {
-			appendFileSync(log, `\nNot started ${new Date().toISOString()}: ${notStarted}\n`);
-			result = appendEvent(board.paths, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: "not started", reason: notStarted });
+			log(`\nNot started ${new Date().toISOString()}: ${notStarted}\n`);
+			result = appendEvent(board, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: "not started", reason: notStarted });
 		} else {
-			appendFileSync(log, `\nFinished ${new Date().toISOString()}: exit ${exit}, ${exit === 0 ? "passed" : "failed"}\n`);
-			result = appendEvent(board.paths, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: exit === 0 ? "passed" : "failed", exit });
+			log(`\nFinished ${new Date().toISOString()}: exit ${exit}, ${exit === 0 ? "passed" : "failed"}\n`);
+			result = appendEvent(board, { event: "test-run", source: "hook", run: release, release, commit: rel.commit, result: exit === 0 ? "passed" : "failed", exit });
 		}
 	}
 	const outcome: Outcome = result.result === "passed" ? "passed" : result.result === "not started" ? "not started" : "failed";
 	const reason = typeof result.reason === "string" ? result.reason : undefined;
-	const output = existsSync(log) ? tail(readFileSync(log, "utf8"), 200) : "";
-	withLock(releasesLock(board), `The releases of ${board.config.prefix}`, undefined, () => {
-		if (!releases(board).finished.has(release)) finishRelease(board, rel, outcome, output, undefined, reason);
-	});
+	const output = tail(board.store.readRunLog(release) ?? "", 200);
+	board.store.finishRelease({ release, outcome, output, ...(reason !== undefined ? { reason } : {}) });
+}
+
+// How long a run's output is still read once its command has exited.
+const DRAIN_MS = 500;
+
+// Copies each chunk of a stream to `write`, byte for byte, as it arrives.
+// The run ends on its command's exit, not the stream's end: a background
+// child that inherited the output keeps the pipe open as long as it lives,
+// so once the command exits, `drain` reads what is left for DRAIN_MS and
+// then stops reading.
+function copyUntilExit(stream: ReadableStream<Uint8Array>, write: (data: Uint8Array) => void): { drain: () => Promise<void> } {
+	const reader = stream.getReader();
+	// A write that fails cancels the reader, so the pipe never fills and holds
+	// the command up with nobody reading it.
+	const copied = (async () => {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) return;
+			write(value);
+		}
+	})().catch(() => reader.cancel().catch(() => {}));
+	return {
+		drain: async () => {
+			await Promise.race([copied, Bun.sleep(DRAIN_MS)]);
+			await reader.cancel().catch(() => {});
+			await copied;
+		},
+	};
 }
 
 // A `git push` anywhere in a shell command: a simple command holding a `git`

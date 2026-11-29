@@ -57,7 +57,7 @@ try {
 	const releaseLines: string[] = [];
 	if (board && input.source !== "compact") {
 		try {
-			releaseLines.push(...restartVanishedRuns(board, process.env, input.session_id), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
+			releaseLines.push(...restartVanishedRuns(board, input.session_id), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
 		} catch (e) {
 			process.stderr.write(`board: the release catch-up failed: ${(e as Error).message}\n`);
 		}
@@ -69,7 +69,7 @@ try {
 			process.stderr.write(`board: the stranded-card sweep failed: ${(e as Error).message}\n`);
 		}
 	}
-	const context = [board ? `${CHECK_FIRST}\n${RECONCILE}\n${whereLine(board.paths.dir)}` : message, focusLine, ...releaseLines].filter(Boolean).join("\n");
+	const context = [board ? `${CHECK_FIRST}\n${RECONCILE}\n${whereLine(board.store.location.dir)}` : message, focusLine, ...releaseLines].filter(Boolean).join("\n");
 	if (context) {
 		process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } })}\n`);
 	}

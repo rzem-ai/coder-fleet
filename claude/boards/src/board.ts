@@ -1,10 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { type BoardConfig, readConfig, writeConfig } from "./config.ts";
-import { appendEvent, type Source } from "./events.ts";
-import { type BoardPaths, boardPaths, boardsRoot, type Env } from "./paths.ts";
+import type { BoardConfig } from "./config.ts";
+import type { Source } from "./events.ts";
+import type { BoardPaths, Env } from "./paths.ts";
 import { type Resolution, resolveBoard } from "./resolve.ts";
 import { CLI_PATH, COMPILED } from "./self.ts";
+import { type BoardStore, boardsStore } from "./storage.ts";
+import { boardOf, openLocalBoard } from "./storage-local.ts";
 
 // Single-quotes a word for a POSIX shell, so a path with a space or a quote
 // pastes as one argument.
@@ -18,17 +18,20 @@ export function shellQuote(word: string): string {
 export const CLI_COMMAND = COMPILED ? shellQuote(process.execPath) : `bun ${shellQuote(CLI_PATH)}`;
 
 export interface Board {
-	paths: BoardPaths;
+	// Every read and write of the board goes through its store.
+	store: BoardStore;
 	config: BoardConfig;
+	// The store's local layout, which the tests read the files through.
+	// Nothing in src touches it (test/storage-boundary.test.ts).
+	paths: BoardPaths;
 	// How a checkout reached the board; absent when it was opened by its
 	// directory (boardAt), as the test gate's background run opens it.
 	resolution?: Resolution;
 }
 
 // The board in `dir`, opened by its directory rather than from a checkout.
-export function boardAt(dir: string): Board {
-	const paths = boardPaths(dir);
-	return { paths, config: readConfig(paths) };
+export function boardAt(dir: string, env: Env = process.env): Board {
+	return openLocalBoard(dir, env);
 }
 
 // One letter, then up to nine letters or digits; typed in either case and
@@ -77,7 +80,7 @@ export function assertCanCreate(cwd: string, env: Env = process.env): Resolution
 	const res = resolveBoard(cwd, env);
 	if (!res) throw new NoBoardError(noBoardMessage(null));
 	if (res.found) {
-		throw new Error(`This repo already has a board, prefix ${res.found.config.prefix}, at ${res.found.paths.dir}`);
+		throw new Error(`This repo already has a board, prefix ${res.found.config.prefix}, at ${res.found.store.location.dir}`);
 	}
 	return res;
 }
@@ -85,26 +88,11 @@ export function assertCanCreate(cwd: string, env: Env = process.env): Resolution
 export function createBoard(cwd: string, prefixInput: string, env: Env = process.env, source: Source = "cli"): Board {
 	const prefix = normalisePrefix(prefixInput);
 	const res = assertCanCreate(cwd, env);
-	const root = boardsRoot(env);
-	mkdirSync(root, { recursive: true });
-	const paths = boardPaths(join(root, prefix));
-	// Not recursive: the directory is the claim on the prefix, and a second
-	// board asking for it fails here, whoever made the first.
-	try {
-		mkdirSync(paths.dir);
-	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-		let owner = "";
-		try {
-			owner = ` for ${readConfig(paths).key}`;
-		} catch {}
-		throw new Error(`The prefix ${prefix} is taken: a board already exists at ${paths.dir}${owner}. Choose another prefix.`);
-	}
-	for (const d of [paths.cards, paths.specs, paths.runs, paths.locks, paths.testRuns]) mkdirSync(d);
-	writeFileSync(paths.ids, `${JSON.stringify({ top: 0, sub: {} })}\n`);
-	// config.yml is written last: its presence is what makes a board exist.
+	const root = boardsStore(env);
 	const config: BoardConfig = { prefix, key: res.key.value, keyKind: res.key.kind, created: new Date().toISOString() };
-	writeConfig(paths, config);
-	appendEvent(paths, { event: "board-created", source, prefix, key: res.key.value });
-	return { paths, config, resolution: { ...res, found: { paths, config } } };
+	// The store claims the prefix, which fails when another board has it, and
+	// writes config.yml last, since its presence is what makes a board exist.
+	root.createBoard(config, source);
+	const found = boardOf(root.board(config), config);
+	return { ...found, resolution: { ...res, found } };
 }

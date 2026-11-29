@@ -32,7 +32,7 @@ export function cardGate(board: Board, id: string, actor?: string): string | nul
 	const { card } = readCard(board, id);
 	if (card.column === "Done") return null;
 	const skip = (reason: string) => {
-		appendEvent(board.paths, { event: "move-skipped", source: "hook", card: id, column: card.column, to: "Done", reason, ...(actor ? { actor } : {}) });
+		appendEvent(board, { event: "move-skipped", source: "hook", card: id, column: card.column, to: "Done", reason, ...(actor ? { actor } : {}) });
 		return reason;
 	};
 	if (!GATE_FROM.includes(card.column)) return skip(`the card gate moves a card into Done only from Backlog, Next or In Progress`);

@@ -22,6 +22,8 @@ A board's directory is named by its id prefix, which the human chooses when the 
 
 Agent memory is not here. It stays in each checkout's `.claude/agent-memory`, as Claude Code keeps it.
 
+Every read and write of a board's directory goes through one storage interface, `BoardStore` in `src/storage.ts`, and every listing of the boards root through `BoardsStore` beside it; the board's code reaches a board only through `board.store`. Its one implementation is the local filesystem, `src/storage-local.ts`, which keeps the locks, `ids.json` numbering, the card-before-event write order and the `events.log` append exactly as the sections below describe. Every method takes and returns plain data, so a second implementation can serve it across a network: a card changes by a named `CardMutation` applied under the card's lock on the implementation's side, never by a closure, and the releases lock is held only inside `claimRelease`, `finishRelease` and `restartVanishedRuns`. Specs, run articles and test-run logs have their own read, write and append operations. `test/storage-boundary.test.ts` fails when code outside the storage module touches the filesystem without a listed reason, or reaches for a board's layout.
+
 A card's frontmatter carries only the fields `CARD_FIELDS` in `src/cards.ts` names. A write that adds any other field to a card is refused; a field already on a card, written by hand, is kept by every write.
 
 ## Which board a checkout reaches
@@ -40,7 +42,7 @@ A board's prefix is a letter, then up to nine letters or digits, asked of the hu
 
 Every writer of a card holds that card's lock, `locks/<ID>.lock`, and every new number is handed out under the board-wide `locks/ids.lock`. A lock file is created exclusively and holds its holder's pid, the time it was taken and, where known, the session or agent. A writer that finds a lock held waits 5 seconds, then fails with an error naming the card and the holder. A lock whose holder's process no longer runs, or which is older than 30 seconds, is broken and the writer proceeds. `src/lock.ts` has the numbers.
 
-Cards and `ids.json` are written to a temporary file in the same directory, then renamed over the old file, so a reader sees the old file or the new one, never part of either. The card file is the source of truth: `updateCard` writes the card first and appends its event line after, so a crash between the two leaves the card changed and the log without that line.
+Cards and `ids.json` are written to a temporary file in the same directory, then renamed over the old file, so a reader sees the old file or the new one, never part of either. The card file is the source of truth: every card change (`update` in `src/storage-local.ts`, under each `mutateCard`) writes the card first and appends its event line after, so a crash between the two leaves the card changed and the log without that line.
 
 ## The event trail
 
@@ -48,7 +50,7 @@ Cards and `ids.json` are written to a temporary file in the same directory, then
 
 `moveCard` in `src/moves.ts` writes every move, as the next section says. It writes the card first, with its new `column` and the move as `lastEvent`, the same object as the log line, then appends the line. The card file is the source of truth, so after a crash between the two the card is moved and the log lacks that line; otherwise a card's `lastEvent` is always the log's last move line for it.
 
-`cardHistory(paths, id)` in `src/events.ts` returns a card's move lines, oldest first, and `history <ID>` prints them.
+`cardHistory(board, id)` in `src/events.ts` returns a card's move lines, oldest first, and `history <ID>` prints them.
 
 ## Columns and moves
 

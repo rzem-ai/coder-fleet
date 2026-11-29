@@ -1,6 +1,5 @@
 import type { Board } from "./board.ts";
-import { type Card, updateCard } from "./cards.ts";
-import { readConfig } from "./config.ts";
+import type { Card, CardFile } from "./cards.ts";
 
 // A card's two checklists: its acceptance criteria and its Definition of
 // Done. Each shows the card's own items first, as the card file lists them
@@ -38,7 +37,7 @@ function strings(v: unknown): string[] {
 // The board's defaults for a list, read from config.yml now, not from the
 // config the board was opened with, so an edit shows at once.
 export function defaultsFor(board: Board, list: ListName): string[] {
-	const d = readConfig(board.paths).defaults as Record<string, unknown> | undefined;
+	const d = board.store.readConfig().defaults as Record<string, unknown> | undefined;
 	return strings(d?.[list]);
 }
 
@@ -72,52 +71,20 @@ function noItem(id: string, list: ListName, n: number, count: number): Error {
 export function addItem(board: Board, id: string, list: ListName, text: string, actor?: string): Card {
 	const t = text.trim();
 	if (!t) throw new Error(`A ${LIST_TITLES[list]} item needs its text`);
-	return updateCard(board, id, (f) => ({ ...f, card: { ...f.card, [list]: [...ownItems(f.card, list), { text: t, ticked: false }] } }), { actor }).card;
+	return board.store.mutateCard(id, { op: "add-item", list, text: t }, actor).file.card;
 }
 
 // Ticks item n of the list as the card shows it. A default item's tick is
 // kept by its text. Ticking never moves a column.
 export function tickItem(board: Board, id: string, list: ListName, n: number, actor?: string): Card {
-	return updateCard(
-		board,
-		id,
-		(f) => {
-			const shown = checklist(board, f.card, list);
-			const item = Number.isInteger(n) ? shown[n] : undefined;
-			if (!item) throw noItem(id, list, n, shown.length);
-			if (!item.fromDefaults) {
-				return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).map((i, k) => (k === n ? { ...i, ticked: true } : i)) } };
-			}
-			const ticked = tickedDefaults(f.card, list);
-			if (ticked.includes(item.text)) return f;
-			const all = (f.card.defaultsTicked as Record<string, unknown> | undefined) ?? {};
-			return { ...f, card: { ...f.card, defaultsTicked: { ...all, [list]: [...ticked, item.text] } } };
-		},
-		{ actor },
-	).card;
+	return board.store.mutateCard(id, { op: "tick-item", list, n }, actor).file.card;
 }
 
 // Unticks item n of the list as the card shows it. A default item's tick is
 // kept by its text, so unticking one drops its text from defaultsTicked.
 // Unticking never moves a column.
 export function untickItem(board: Board, id: string, list: ListName, n: number, actor?: string): Card {
-	return updateCard(
-		board,
-		id,
-		(f) => {
-			const shown = checklist(board, f.card, list);
-			const item = Number.isInteger(n) ? shown[n] : undefined;
-			if (!item) throw noItem(id, list, n, shown.length);
-			if (!item.fromDefaults) {
-				return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).map((i, k) => (k === n ? { ...i, ticked: false } : i)) } };
-			}
-			const ticked = tickedDefaults(f.card, list);
-			if (!ticked.includes(item.text)) return f;
-			const all = (f.card.defaultsTicked as Record<string, unknown> | undefined) ?? {};
-			return { ...f, card: { ...f.card, defaultsTicked: { ...all, [list]: ticked.filter((t) => t !== item.text) } } };
-		},
-		{ actor },
-	).card;
+	return board.store.mutateCard(id, { op: "untick-item", list, n }, actor).file.card;
 }
 
 // Changes the text of the card's own item n, keeping its tick. A default
@@ -125,33 +92,52 @@ export function untickItem(board: Board, id: string, list: ListName, n: number, 
 export function editItem(board: Board, id: string, list: ListName, n: number, text: string, actor?: string): Card {
 	const t = text.trim();
 	if (!t) throw new Error(`A ${LIST_TITLES[list]} item needs its text`);
-	return updateCard(
-		board,
-		id,
-		(f) => {
-			const shown = checklist(board, f.card, list);
-			const item = Number.isInteger(n) ? shown[n] : undefined;
-			if (!item) throw noItem(id, list, n, shown.length);
-			if (item.fromDefaults) throw new Error(`${LIST_TITLES[list]} item ${n} on ${id} is one of the board's defaults; change it in ${board.paths.config}`);
-			return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).map((i, k) => (k === n ? { ...i, text: t } : i)) } };
-		},
-		{ actor },
-	).card;
+	return board.store.mutateCard(id, { op: "edit-item", list, n, text: t }, actor).file.card;
 }
 
 // Removes the card's own item n. A default item belongs to the board, so it
 // is changed in config.yml, not removed from one card.
 export function removeItem(board: Board, id: string, list: ListName, n: number, actor?: string): Card {
-	return updateCard(
-		board,
-		id,
-		(f) => {
-			const shown = checklist(board, f.card, list);
-			const item = Number.isInteger(n) ? shown[n] : undefined;
-			if (!item) throw noItem(id, list, n, shown.length);
-			if (item.fromDefaults) throw new Error(`${LIST_TITLES[list]} item ${n} on ${id} is one of the board's defaults; change it in ${board.paths.config}`);
-			return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).filter((_, k) => k !== n) } };
-		},
-		{ actor },
-	).card;
+	return board.store.mutateCard(id, { op: "remove-item", list, n }, actor).file.card;
+}
+
+// The changes above as the board's store applies them, to the card as it
+// stands under its lock.
+
+export function addedItem(f: CardFile, list: ListName, text: string): CardFile {
+	return { ...f, card: { ...f.card, [list]: [...ownItems(f.card, list), { text, ticked: false }] } };
+}
+
+function shownItem(board: Board, id: string, f: CardFile, list: ListName, n: number): ShownItem {
+	const shown = checklist(board, f.card, list);
+	const item = Number.isInteger(n) ? shown[n] : undefined;
+	if (!item) throw noItem(id, list, n, shown.length);
+	return item;
+}
+
+function ownOnly(board: Board, id: string, list: ListName, n: number, item: ShownItem): void {
+	if (item.fromDefaults) throw new Error(`${LIST_TITLES[list]} item ${n} on ${id} is one of the board's defaults; change it in ${board.store.location.config}`);
+}
+
+export function tickedItem(board: Board, id: string, f: CardFile, list: ListName, n: number, tick: boolean): CardFile {
+	const item = shownItem(board, id, f, list, n);
+	if (!item.fromDefaults) {
+		return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).map((i, k) => (k === n ? { ...i, ticked: tick } : i)) } };
+	}
+	const ticked = tickedDefaults(f.card, list);
+	if (ticked.includes(item.text) === tick) return f;
+	const all = (f.card.defaultsTicked as Record<string, unknown> | undefined) ?? {};
+	return { ...f, card: { ...f.card, defaultsTicked: { ...all, [list]: tick ? [...ticked, item.text] : ticked.filter((t) => t !== item.text) } } };
+}
+
+export function editedItem(board: Board, id: string, f: CardFile, list: ListName, n: number, text: string): CardFile {
+	const item = shownItem(board, id, f, list, n);
+	ownOnly(board, id, list, n, item);
+	return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).map((i, k) => (k === n ? { ...i, text } : i)) } };
+}
+
+export function removedItem(board: Board, id: string, f: CardFile, list: ListName, n: number): CardFile {
+	const item = shownItem(board, id, f, list, n);
+	ownOnly(board, id, list, n, item);
+	return { ...f, card: { ...f.card, [list]: ownItems(f.card, list).filter((_, k) => k !== n) } };
 }

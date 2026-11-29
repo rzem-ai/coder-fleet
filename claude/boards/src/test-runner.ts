@@ -3,9 +3,8 @@
 // directory and the release's id. It outlives the hook and the session that
 // started it, and writes its result to the event trail and its output to the
 // board's test-runs/<id>.log.
-import { appendFileSync } from "node:fs";
-import { join } from "node:path";
 import { runRelease } from "./releases.ts";
+import { appendRunLogAt } from "./storage-local.ts";
 
 export async function testRunner(args: string[]): Promise<number> {
 	const [boardDir, release] = args;
@@ -16,7 +15,8 @@ export async function testRunner(args: string[]): Promise<number> {
 	} catch (e) {
 		// Nobody reads this process's stderr, so the failure goes in the run's log;
 		// with no result recorded, the next session start starts the run again.
-		if (boardDir && release) appendFileSync(join(boardDir, "test-runs", `${release}.log`), `\nThe run stopped: ${(e as Error).message}\n`);
+		// By the board's directory alone, since the board may not open at all.
+		if (boardDir && release) appendRunLogAt(boardDir, release, `\nThe run stopped: ${(e as Error).message}\n`);
 		return 1;
 	}
 }

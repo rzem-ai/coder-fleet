@@ -5,7 +5,6 @@
 // a card in Next, to override a gate or to reach Released. Only the two
 // release runs at the end are written as events directly, since the test
 // gate that would make them runs against a real tagged commit.
-import { mkdirSync, writeFileSync } from "node:fs";
 import { addAction, tickAction } from "../src/actions.ts";
 import type { Board } from "../src/board.ts";
 import { createCard, readCard } from "../src/cards.ts";
@@ -15,7 +14,6 @@ import { readConfig, writeConfig } from "../src/config.ts";
 import { addDependency } from "../src/dependencies.ts";
 import { appendEvent } from "../src/events.ts";
 import { moveCard, orderNext } from "../src/moves.ts";
-import { logPath } from "../src/releases.ts";
 
 interface Spec {
 	title: string;
@@ -52,7 +50,6 @@ function tickSome(board: Board, id: string, count: number): void {
 
 function release(board: Board, release: string, tag: string, commit: string, cards: string[], passed: boolean): void {
 	appendEvent(board.paths, { event: "release-started", source: "hook", release, tag, tagObject: `${commit.slice(0, 7)}0`.padEnd(40, "0"), commit, gitDir: "/sandbox/web-dev/.git", cards, run: release });
-	mkdirSync(board.paths.testRuns, { recursive: true });
 	const log = [
 		`Release ${tag}, commit ${commit}, cards ${cards.join(", ")}`,
 		"Started in the sandbox: bash claude/evals/lib/check-all.sh",
@@ -64,7 +61,8 @@ function release(board: Board, release: string, tag: string, commit: string, car
 		`Finished: exit ${passed ? 0 : 1}, ${passed ? "passed" : "failed"}`,
 		"",
 	].join("\n");
-	writeFileSync(logPath(board, release), log);
+	// A fresh sandbox has no log for the run yet, so the append writes it whole.
+	board.store.appendRunLog(release, log);
 	appendEvent(board.paths, { event: "test-run", source: "hook", run: release, release, commit, result: passed ? "passed" : "failed", exit: passed ? 0 : 1 });
 }
 

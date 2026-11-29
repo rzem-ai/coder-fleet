@@ -1,6 +1,6 @@
 import { openActions } from "./actions.ts";
 import type { Board } from "./board.ts";
-import { type Card, listCards, readCard, updateCard } from "./cards.ts";
+import { type Card, type CardFile, listCards, readCard } from "./cards.ts";
 import { untickedItems } from "./checklists.ts";
 import { COLUMNS, type Column, isColumn } from "./columns.ts";
 import { cardHistory, type Gate, type MoveEvent, type Source } from "./events.ts";
@@ -26,7 +26,7 @@ const BLOCKED: readonly Column[] = ["Blocked", "Blocked by Human"];
 // The column a card was in when it last went into Blocked or Blocked by
 // Human, read from the event trail, or null when the trail has no such move.
 export function blockedFrom(board: Board, id: string): Column | null {
-	const into = cardHistory(board.paths, id).filter((e) => BLOCKED.includes(e.to as Column) && !BLOCKED.includes(e.from as Column));
+	const into = cardHistory(board, id).filter((e) => BLOCKED.includes(e.to as Column) && !BLOCKED.includes(e.from as Column));
 	const from = into.at(-1)?.from;
 	return isColumn(from) ? from : null;
 }
@@ -86,35 +86,39 @@ function check(board: Board, card: Card, from: Column, to: Column, move: Move): 
 // moved and the log without that line.
 export function moveCard(board: Board, move: Move): MoveEvent {
 	if (!isColumn(move.to)) throw new MoveRefused(`"${move.to}" is not a column on this board`);
-	const to = move.to;
-	let ev: MoveEvent | undefined;
-	updateCard(
-		board,
+	const { event } = board.store.mutateCard(
 		move.card,
-		(file) => {
-			const from = file.card.column;
-			if (!isColumn(from)) throw new MoveRefused(`${move.card} is in no column the board knows ("${String(from)}"), so it cannot be moved`);
-			const { refused, gate } = check(board, file.card, from, to, move);
-			if (refused) throw new MoveRefused(refused);
-			ev = {
-				time: new Date().toISOString(),
-				event: "card-moved",
-				source: move.source,
-				card: move.card,
-				from,
-				to,
-				...(move.actor ? { actor: move.actor } : {}),
-				...(gate ? { gate } : {}),
-				...(move.forAction ? { forAction: true as const } : {}),
-			};
-			// A card's place in Next is the human's to give, so any move drops it
-			// and a card coming into Next joins the bottom.
-			const { rank: _, ...card } = file.card;
-			return { card: { ...card, column: to, lastEvent: ev } as Card, body: file.body };
-		},
-		{ actor: move.actor, columnMove: true, event: () => ev as MoveEvent },
+		{ op: "move", to: move.to, source: move.source, ...(move.forAction ? { forAction: true } : {}), ...(move.forLastTick ? { forLastTick: true } : {}) },
+		move.actor,
 	);
-	return ev as MoveEvent;
+	return event as MoveEvent;
+}
+
+// The move itself, applied by the board's store to the card as it stands
+// under the card's lock (src/mutations.ts): the card with its new column and
+// the move as `lastEvent`, and the line for the trail.
+export function moved(board: Board, file: CardFile, move: Move): { file: CardFile; event: MoveEvent } {
+	if (!isColumn(move.to)) throw new MoveRefused(`"${move.to}" is not a column on this board`);
+	const to = move.to;
+	const from = file.card.column;
+	if (!isColumn(from)) throw new MoveRefused(`${move.card} is in no column the board knows ("${String(from)}"), so it cannot be moved`);
+	const { refused, gate } = check(board, file.card, from, to, move);
+	if (refused) throw new MoveRefused(refused);
+	const ev: MoveEvent = {
+		time: new Date().toISOString(),
+		event: "card-moved",
+		source: move.source,
+		card: move.card,
+		from,
+		to,
+		...(move.actor ? { actor: move.actor } : {}),
+		...(gate ? { gate } : {}),
+		...(move.forAction ? { forAction: true as const } : {}),
+	};
+	// A card's place in Next is the human's to give, so any move drops it
+	// and a card coming into Next joins the bottom.
+	const { rank: _, ...card } = file.card;
+	return { file: { card: { ...card, column: to, lastEvent: ev } as Card, body: file.body }, event: ev };
 }
 
 export interface MoveTarget {
@@ -166,7 +170,7 @@ export function orderNext(board: Board, ids: string[], source: Source, actor?: s
 		throw new MoveRefused(`An order for Next names every card in it once: ${inNext.join(", ") || "it is empty"}`);
 	}
 	ids.forEach((id, rank) => {
-		updateCard(board, id, (f) => ({ ...f, card: { ...f.card, rank } }), { actor });
+		board.store.mutateCard(id, { op: "rank", rank }, actor);
 	});
 }
 
