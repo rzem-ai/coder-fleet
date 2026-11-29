@@ -210,6 +210,10 @@ describe("every operation of the storage interface, through a running service", 
 		const back = await b("readDoc", "runs", "r.bin");
 		expect(isEncodedBytes(back) && Array.from(decodeBytes(back))).toEqual(Array.from(binary));
 		await expect(b("writeDoc", "specs", "../escape.md", "x")).rejects.toThrow(/is not a document name/);
+		expect(await b("appendDoc", "runs", "p.log", "one\n")).toBeNull();
+		expect(await b("appendDoc", "runs", "p.log", encodeBytes(new TextEncoder().encode("two\n")))).toBeNull();
+		const log = await b("readDoc", "runs", "p.log");
+		expect(isEncodedBytes(log) && new TextDecoder().decode(decodeBytes(log))).toBe("one\ntwo\n");
 	});
 
 	it("has called every operation the protocol lists", () => {

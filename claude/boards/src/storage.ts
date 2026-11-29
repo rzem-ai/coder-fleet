@@ -129,6 +129,9 @@ export interface BoardStore {
 	// Replaces the document whole, so a reader sees the old or the new; an
 	// existing file keeps its mode.
 	writeDoc(kind: DocKind, name: string, data: Uint8Array | string): void;
+	// Appends to the document, making it when it is not there, in one
+	// append-mode write: a progress log's line.
+	appendDoc(kind: DocKind, name: string, data: Uint8Array | string): void;
 }
 
 // The boards root: every board on the machine, by prefix.

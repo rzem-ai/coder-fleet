@@ -65,6 +65,7 @@ export const BOARD_OPERATIONS: Record<keyof BoardStore, Operation> = {
 	listDocs: { params: ["string"] },
 	readDoc: { params: ["string", "string"], bytesResult: true },
 	writeDoc: { params: ["string", "string", "data"] },
+	appendDoc: { params: ["string", "string", "data"] },
 };
 
 // A board's prefix as a route carries it: the board's own rule.

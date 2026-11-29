@@ -567,6 +567,10 @@ export class RemoteStore implements BoardStore {
 	writeDoc(kind: DocKind, name: string, data: Uint8Array | string): void {
 		this.write("writeDoc", kind, name, encodeData(data));
 	}
+
+	appendDoc(kind: DocKind, name: string, data: Uint8Array | string): void {
+		this.write("appendDoc", kind, name, encodeData(data));
+	}
 }
 
 export class RemoteBoards implements BoardsStore {

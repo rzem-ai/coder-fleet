@@ -387,6 +387,12 @@ export class LocalStore implements BoardStore {
 			throw e;
 		}
 	}
+
+	appendDoc(kind: DocKind, name: string, data: Uint8Array | string): void {
+		const p = this.docPath(kind, name);
+		mkdirSync(dirname(p), { recursive: true });
+		appendFileSync(p, data);
+	}
 }
 
 // The board in `dir`, opened by its directory, as the background test run

@@ -118,6 +118,24 @@ describe("the MCP tools", () => {
 		expect(readWebState(webStatePaths("MC", env).state)?.holders).toEqual([holder.pid]);
 	});
 
+	// CF-51.4 criterion 0: specs and run articles go through the board's store.
+	it("write, read and list specs and run articles in the board's own directory", () => {
+		expect(call("spec_list")).toBe("The board has no specs.");
+		expect(refused("spec_read", { issue: "MC-1" })).toContain(`No spec MC-1.md on the board MC, in ${board.paths?.specs}`);
+		expect(call("spec_write", { issue: "MC-1", text: "# Spec\n\nWhy.\n" })).toBe(`Wrote the spec MC-1.md on the board MC, in ${board.paths?.specs}.`);
+		expect(readFileSync(join(board.paths?.specs ?? "", "MC-1.md"), "utf8")).toBe("# Spec\n\nWhy.\n");
+		expect(call("spec_read", { issue: "MC-1" })).toBe("# Spec\n\nWhy.\n");
+		expect(call("spec_read", { issue: "MC-1.md" })).toBe("# Spec\n\nWhy.\n");
+		expect(call("spec_list")).toBe("MC-1.md");
+		expect(call("run_article_write", { name: "2026-11-30-coder-MC-1.md", text: "# Run\n" })).toContain("Wrote the run article 2026-11-30-coder-MC-1.md");
+		expect(call("run_article_append", { name: "2026-11-30-reviewer-MC-1-progress.log", line: "gates start" })).toContain("Added a line");
+		expect(call("run_article_append", { name: "2026-11-30-reviewer-MC-1-progress.log", line: "gates finish\n12s pass" })).toContain("Added a line");
+		expect(call("run_article_read", { name: "2026-11-30-reviewer-MC-1-progress.log" })).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ gates start\n\S+Z gates finish 12s pass\n$/);
+		expect(call("run_article_list")).toBe("2026-11-30-coder-MC-1.md\n2026-11-30-reviewer-MC-1-progress.log");
+		expect(refused("run_article_write", { name: "../cards/MC-1.md", text: "x" })).toContain("is not a document name");
+		expect(refused("spec_write", { issue: ".hidden", text: "x" })).toContain("is not a document name");
+	});
+
 	it("name every tool it serves", () => {
 		expect(refused("card_move", { id: "MC-1", to: "Next" })).toBe("No tool card_move");
 		expect(MCP_TOOLS.map((t) => t.name)).toEqual([
@@ -136,6 +154,13 @@ describe("the MCP tools", () => {
 			"card_depend",
 			"card_undepend",
 			"card_focus",
+			"spec_list",
+			"spec_read",
+			"spec_write",
+			"run_article_list",
+			"run_article_read",
+			"run_article_write",
+			"run_article_append",
 			"board_web",
 		]);
 	});

@@ -13,6 +13,7 @@ import { COLUMNS } from "./columns.ts";
 import { addDependency, dependenciesDone, dependenciesOf, removeDependency } from "./dependencies.ts";
 import { cardHistory } from "./events.ts";
 import { moveCard, takeNext } from "./moves.ts";
+import { appendPaperLine, listPapers, readPaper, specName, writePaper } from "./papers.ts";
 import { testRuns } from "./releases.ts";
 import { resolveBoard } from "./resolve.ts";
 import { serveMcp } from "./mcp.ts";
@@ -51,6 +52,12 @@ const USAGE = `Usage: ${CLI_COMMAND} <command>, from inside the repo
   runs                 print the board's release test runs: id, tag, commit,
                        state and log
   run-log <run>        print a test run's log, while it runs or after
+  spec list | read <issue> | write <issue>
+                       list the board's specs, print one, or write one whole
+                       from stdin
+  article list | read <name> | write <name> | append <name> <line>
+                       list the board's run articles and progress logs, print
+                       one, write one whole from stdin, or add a stamped line
   web                  start the board's web UI on this machine, or reuse the
                        running one, and print its address
   mcp                  serve the board's MCP tools over stdio, for Claude Code
@@ -93,6 +100,8 @@ export const COMMANDS = [
 	"undepend",
 	"runs",
 	"run-log",
+	"spec",
+	"article",
 	"web",
 	"mcp",
 	"serve",
@@ -307,6 +316,34 @@ export async function main(argv: string[]): Promise<number> {
 			if (text === null) throw new Error(`No log for run ${run}: ${join(board.store.location.testRuns, `${run}.log`)} does not exist`);
 			process.stdout.write(text);
 			return 0;
+		}
+		case "spec":
+		case "article": {
+			const kind = cmd === "spec" ? "specs" : "runs";
+			const [verb, name, ...words] = rest;
+			const what = cmd === "spec" ? "an issue's id" : "a file name";
+			const board = requireBoard(cwd, process.env);
+			const named = (n: string | undefined) => {
+				if (!n) throw new Error(`${cmd} ${verb} needs ${what}`);
+				return cmd === "spec" ? specName(n) : n;
+			};
+			switch (verb) {
+				case "list":
+					for (const n of listPapers(board, kind)) console.log(n);
+					return 0;
+				case "read":
+					process.stdout.write(readPaper(board, kind, named(name)));
+					return 0;
+				case "write":
+					console.log(writePaper(board, kind, named(name), await Bun.stdin.text()));
+					return 0;
+				case "append":
+					if (cmd === "article") {
+						console.log(appendPaperLine(board, kind, named(name), words.join(" ")));
+						return 0;
+					}
+			}
+			throw new Error(cmd === "spec" ? "spec takes list, read <issue> or write <issue>" : "article takes list, read <name>, write <name> or append <name> <line>");
 		}
 		case "web": {
 			// The session the UI stays up for: the Claude Code process this runs
