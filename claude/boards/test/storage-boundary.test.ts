@@ -16,7 +16,8 @@ const STORAGE = ["storage.ts", "storage-local.ts", "lock.ts", "paths.ts"];
 // it touches. None of it is a board's directory.
 const FS_ALLOWED: Record<string, string> = {
 	"focus.ts": "each checkout's focus and agent bindings, in the state directory",
-	"hook-board.ts": "the once-per-session no-board markers, in the state directory",
+	"host.ts": "the board service's token, beside the boards root, its launcher and log in the state directory, and its launchd agent",
+	"hook-board.ts":"the once-per-session no-board markers, in the state directory",
 	"web.ts": "the web UI's state file and lock, in the state directory, and the built page",
 	"web-server.ts": "the web UI's state file, in the state directory",
 	"releases.ts": "a release run's temporary worktree, in the state directory",
