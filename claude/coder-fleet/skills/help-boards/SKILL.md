@@ -1,12 +1,12 @@
 ---
 name: help-boards
-description: How the board works - where it lives (~/.config/boards, outside the repository), cards and sub-issues, the eight columns and who writes each, how the focus and the `Board-Item:` line bind a spawn to its card, the card gate and the test gate, how a `Blocker:` line becomes an Action for Human, and what earns a card at all.
+description: How the board works - where it lives (~/.config/boards or a boards host, outside the repository), cards and sub-issues, the eight columns and who writes each, how the focus and the `Board-Item:` line bind a spawn to its card, the card gate and the test gate, how a `Blocker:` line becomes an Action for Human, and what earns a card at all.
 when_to_use: Read before filing, reading, moving, commenting on or closing any board card, before spawning a subagent against a card, before reporting board status to the human, and whenever you are deciding whether a piece of work is board work or just a task inside the session.
 ---
 
 # The board
 
-The board is this repository's, and it lives outside it: one directory under `~/.config/boards/` (`$XDG_CONFIG_HOME/boards/` when that is set), named by its id prefix (`BD/` holds `BD-1` and on), and every checkout and worktree of the repository reaches it. It holds a markdown file per card under `cards/`, its `config.yml`, its event trail, the specs in `specs/` and the progress logs in `runs/`, on this machine only and never committed. Agent memory is not there: it stays in each checkout's `.claude/agent-memory`.
+The board is this repository's, and it lives outside it: one directory under `~/.config/boards/` (`$XDG_CONFIG_HOME/boards/` when that is set), named by its id prefix (`BD/` holds `BD-1` and on), and every checkout and worktree of the repository reaches it. It holds a markdown file per card under `cards/`, its `config.yml`, its event trail, the specs and the progress logs, never committed; agents read and write specs, run articles and progress logs only through the board's `spec_*` and `run_article_*` tools, never as files. A machine set to a boards host (`boards remote set`, run by the human) reaches the host's boards instead of its own, so every checkout on every machine reaches the same board. Agent memory is not there: it stays in each checkout's `.claude/agent-memory`.
 
 It is read and written through the boards MCP tools, the `boards` CLI in the human's terminal and the web UI, never by editing a card file by hand. A project is the repository, with one board. A sub-issue is a card with a dotted id under its parent, `BD-12.1` under `BD-12`. Where a card and its spec disagree on wording, the spec wins. Add comments rather than rewriting a description, because the comments and the trail are a card's history.
 

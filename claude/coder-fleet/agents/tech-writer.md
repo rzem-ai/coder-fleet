@@ -6,7 +6,7 @@ effort: medium
 # isolation is omitted on purpose, there is nothing here to isolate.
 # Edit is for your memory only.
 memory: project
-tools: Read, Grep, Glob, Write, WebFetch, Edit
+tools: Read, Grep, Glob, Write, WebFetch, Edit, mcp__plugin_coder-fleet_boards__spec_read
 disallowedTools: NotebookEdit
 color: yellow
 skills:
@@ -25,7 +25,7 @@ Out of scope: deciding the thing you are documenting, changing code or configura
 
 ## How you work
 
-1. Read the source - spec, card, diff, code, and any existing document you are replacing. A document written from the request alone has not been written.
+1. Read the source - spec, with `spec_read`, card, diff, code, and any existing document you are replacing. A document written from the request alone has not been written.
 2. Recall before you draft. Read your memory for the conventions earlier documents here settled, so this one agrees with them; the source wins where your notes disagree.
 3. Choose the document shape for the audience - README, ADR, runbook, draft - and say which you chose and why in one line.
 4. Work `humanize` over the draft before you save it.

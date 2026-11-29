@@ -7,7 +7,7 @@ export const meta = {
     { title: 'Gate check', detail: 'read the spec, if it exists, and report the approval state; read AGENTS.md for a requirements source' },
     { title: 'Recall and locate', detail: 'prior decisions, the code the issue touches, and prior art, in parallel' },
     { title: 'Interview brief', detail: 'the ordered questions spec-writer has to put to the human' },
-    { title: 'Draft spec', detail: 'write specs/<issue>.md in the board\'s directory with everything unheard as an open question' },
+    { title: 'Draft spec', detail: 'write the spec on the board with spec_write, with everything unheard as an open question' },
     { title: 'Challenge gate', detail: 'run the shared challenge gate on the approved spec, which closes and commits the spec editor\'s challenges when it passes' },
     { title: 'Read the criteria', detail: 'the approved spec\'s numbered acceptance criteria, or the requirement clauses the item answers, and the ones the card already carries' },
     { title: 'File the criteria', detail: 'replace the card\'s criteria with the source\'s, in order, keeping any others after them, with the board\'s MCP tools, and stop' },
@@ -43,9 +43,10 @@ export const meta = {
 //
 // `issue` is the board id - letters, a dash, a number, and any sub-issue
 // numbers after dots - and anything else is refused before anything spawns,
-// because it reaches a tool call and a path. The spec is specs/<issue>.md in
-// the board's directory, ~/.config/boards/<PREFIX>/ (the board's prefix is
-// the id's), or under $XDG_CONFIG_HOME/boards when that is set. The tool calls
+// because it reaches a tool call. The spec is <issue>.md among the specs of
+// the board the id's prefix names, on this machine or on its boards host, and
+// every lane reads and writes it through the board's spec tools, never as a
+// file, so the workflow works the same wherever the board is. The tool calls
 // that file the criteria are built here, not by a model, so what reaches the
 // board is exactly the criteria the spec carries and nothing else.
 //
@@ -158,9 +159,11 @@ if (typeof issue !== 'string' || !ISSUE_RE.test(issue)) {
     'issue must be a board id such as CF-12 or CF-12.1; got ' + JSON.stringify(issue) + '. Nothing ran.',
   )
 }
-// The spec, in the specs/ directory of the board the id's prefix names.
-const specPath = '~/.config/boards/' + issue.split('-')[0] + '/specs/' + issue + '.md'
-const specWhere = specPath + ' ($XDG_CONFIG_HOME/boards/' + issue.split('-')[0] + '/specs/' + issue + '.md when XDG_CONFIG_HOME is set)'
+// The spec, among the specs of the board the id's prefix names, reached only
+// through the board's spec tools.
+const specPath = 'the spec ' + issue + '.md on the board'
+const specRead = 'the spec for ' + issue + ' with the ' + TOOL('spec_read') + ' tool, issue ' + issue + ','
+const specWrite = 'the spec for ' + issue + ' with the ' + TOOL('spec_write') + ' tool, issue ' + issue + ' and the whole text,'
 const requested = input.stage || 'auto'
 // Reject an unknown stage before anything spawns. If only the second stage
 // were checked against spec approval, a stage that is neither it nor `spec` - a
@@ -211,10 +214,10 @@ const [gateResult, reqResult] = await parallel([
     agent(
       [
         'Report on one file and change nothing.',
-        'Read ' + specWhere + ' if it exists.',
+        'Read ' + specRead + ' if it exists.',
         'A spec counts as approved only when a status line in its first fifteen lines reads approved.',
         'A spec that is missing, or whose status still reads draft, is not approved.',
-        'Also list any other spec in that specs/ directory covering the same subject.',
+        'Also list any other spec on the board covering the same subject, found with the ' + TOOL('spec_list') + ' tool.',
         'Quote the status line you read. Do not judge the content of the file.',
       ].join(' '),
       {
@@ -422,7 +425,7 @@ if (stage === 'spec') {
   phase('Draft spec')
   const draft = await agent(
     [
-      'Write ' + specWhere + ' as a draft for the human to edit. Write nowhere else.',
+      'Write ' + specWrite + ' as a draft for the human to edit. Write nowhere else.',
       'This is a strawman written before the interview, not after one. That is deliberate: the human reacts to a wrong draft faster than they fill a blank page. It means the draft must read as a strawman - status draft, every supplied line marked, every question you would have asked left standing in the file. Do not write a handoff that implies the interview happened.',
       'Sections: problem, non-goals, acceptance criteria, open questions.',
       'Number the acceptance criteria, one criterion per number: once the human approves the spec, each one goes onto the board card as written.',
@@ -744,7 +747,7 @@ if (fromClauses) {
       agent(
         [
           'Report on one file and change nothing.',
-          'Read ' + specWhere + ' and find its acceptance criteria section.',
+          'Read ' + specRead + ' and find its acceptance criteria section.',
           'Return every numbered acceptance criterion in order, each as its number and its text exactly as written, without the number or the list marker. Join a criterion that wraps onto several lines into one line.',
           'Return nothing from any other section, and do not reword, merge, split or judge a criterion.',
           'Quote the heading you read them under as evidence.',

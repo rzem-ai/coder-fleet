@@ -398,7 +398,7 @@ const STATUS_FLAG = /(^|\s)(-s|--status)(\s|=)/
     return 'reading'
   })
   check('spec-stage-drafts', 'an unapproved spec runs the spec stage', !error && result.stage === 'spec', error ? error.message : result.stage)
-  check('spec-stage-writes-the-spec', 'and spec-writer drafts specs/<issue>.md in the board\'s directory', calls.some((c) => c.opts.agentType === 'coder-fleet:spec-writer' && /Write ~\/\.config\/boards\/EX\/specs\/EX-1\.md/.test(c.prompt)), calls.map((c) => c.opts.label))
+  check('spec-stage-writes-the-spec', 'and spec-writer drafts the spec through the board\'s spec_write tool', calls.some((c) => c.opts.agentType === 'coder-fleet:spec-writer' && /Write the spec for EX-1 with the mcp__plugin_coder-fleet_boards__spec_write tool, issue EX-1 /.test(c.prompt)), calls.map((c) => c.opts.label))
   check('spec-stage-files-nothing', 'and nothing touches the card before the human approves', filingCalls(calls).length === 0, calls.map((c) => c.opts.label))
   check('spec-stage-names-the-card', 'its next step is the card, not a plan', /card/.test(result.nextStep || '') && !/\bplans?\b/i.test(JSON.stringify(result)), result.nextStep)
 }
