@@ -1,10 +1,10 @@
 ---
-description: Make this Mac the board host - generate the shared token, set the board service to start at login and stay running, and print its addresses and where the token file is, for the human to copy the token from his own terminal
+description: Make this Mac the board host - generate the shared token, set the board service to start at login and stay running, and print its addresses and where the token file is, never the token itself, which the human copies in his own terminal
 ---
 
 Set this machine up as the board host, once. It serves every board under its `~/.config/boards` over HTTP on its LAN and tailnet addresses, behind a shared token, so sessions on the human's other machines can use them. The setup generates the token the first time and reuses it on every rerun, writes a launchd agent that starts `boards serve` at login and restarts it when it stops, and loads it. A rerun replaces the agent cleanly. Only macOS hosts are supported for now. `claude/boards/README.md` in the coder-fleet repo, under The board service, has the protocol and the files it writes.
 
-The token must never enter this session. The setup prints where the token file is, never the token, and the human reads it in his own terminal. You never see the token: do not read the token file, do not run `cat` or anything else on it, and do not ask the human to paste the token here.
+The token must never enter this session. The setup prints where the token file is, never the token, and the human reads it in his own terminal. You never see the token: do not read the token file, do not run `cat` or anything else on it, and do not ask the human to paste the token here. If the token appears in this session anyway, for example because the human pastes it, do not repeat it or store it, do not write it into a card, a comment, a file, a memory or a commit, and do not pass it to any tool.
 
 ## Procedure
 

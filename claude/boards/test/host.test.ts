@@ -277,6 +277,19 @@ describe("the setup", () => {
 	}, 30_000);
 });
 
+// Each sentence that would read, print or show the token or its file and
+// does not forbid it. A mention of the file's path, which the setup prints,
+// is not the token.
+function unforbidden(text: string): string[] {
+	return text
+		.split(/(?<=[.!?:])\s+|\n+/)
+		.map((s) => s.trim())
+		.filter((s) => {
+			const about = s.replace(/the token file's path|where the token file is/gi, "");
+			return /\b(cat|read|reads|print|prints|show|shows|display|displays|contents)\b/i.test(about) && /\btoken\b/i.test(about) && !/\b(never|not|no)\b/i.test(about);
+		});
+}
+
 describe("the plugin command", () => {
 	const command = readFileSync(join(import.meta.dir, "..", "..", "coder-fleet", "commands", "board-host.md"), "utf8");
 
@@ -287,7 +300,13 @@ describe("the plugin command", () => {
 		expect(runs.length).toBeGreaterThan(0);
 		for (const r of runs) expect(r).toMatch(/host setup( --port <port>)?$/);
 		expect(command).not.toMatch(/host token/);
-		// The only cat or read of the token file it names is one it forbids.
-		for (const line of command.split("\n").filter((l) => /\bcat\b|\bread\b[^.]*token file/.test(l))) expect(line).toMatch(/never|not/i);
+		expect(unforbidden(command)).toEqual([]);
+	});
+
+	it("has a guard that catches an instruction to show the token", () => {
+		for (const bad of ["Read the token file and show it.", "Print the token for the human.", "DISPLAY the token file's contents.", "Then cat the token file."]) {
+			expect(unforbidden(bad)).toEqual([bad]);
+		}
+		expect(unforbidden("Never read the token file. Print the token file's path as it is.")).toEqual([]);
 	});
 });
