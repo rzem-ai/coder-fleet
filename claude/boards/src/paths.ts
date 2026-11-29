@@ -13,6 +13,16 @@ export function boardsRoot(env: Env = process.env): string {
 	return join(env.HOME || homedir(), ".config", "boards");
 }
 
+// The board service's own directory on its host, beside the boards root and
+// never inside it or any board's directory, so nothing the service serves
+// can reach it: $XDG_CONFIG_HOME/boards-host, else ~/.config/boards-host. It
+// holds the shared token (src/host.ts).
+export function hostConfigDir(env: Env = process.env): string {
+	const xdg = env.XDG_CONFIG_HOME;
+	if (xdg && isAbsolute(xdg)) return join(xdg, "boards-host");
+	return join(env.HOME || homedir(), ".config", "boards-host");
+}
+
 // What one board's directory holds. Nothing else is written there, and
 // nothing the board writes goes anywhere else, so a repo's checkouts never
 // see a file of the board's. Agent memory is not here: it stays in each

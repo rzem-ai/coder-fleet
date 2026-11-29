@@ -53,6 +53,12 @@ const USAGE = `Usage: ${CLI_COMMAND} <command>, from inside the repo
   web                  start the board's web UI on this machine, or reuse the
                        running one, and print its address
   mcp                  serve the board's MCP tools over stdio, for Claude Code
+  serve [--port <port>] [--listen <address>]
+                       serve every board on this machine over HTTP, behind
+                       the board host's token, for other machines' sessions
+  host setup [--port <port>]
+                       on macOS, make this machine the board host: the token,
+                       and a launchd agent that runs serve from login
 `;
 
 // Every command the CLI runs. A word not here is an unknown command, whatever
@@ -82,6 +88,8 @@ export const COMMANDS = [
 	"run-log",
 	"web",
 	"mcp",
+	"serve",
+	"host",
 	"test-runner",
 	"web-server",
 	"fleet",
@@ -303,6 +311,14 @@ export async function main(argv: string[]): Promise<number> {
 		case "mcp":
 			await serveMcp(cwd, process.env);
 			return 0;
+		case "serve": {
+			const { serveMain } = await import("./service.ts");
+			return serveMain(rest, process.env);
+		}
+		case "host": {
+			const { hostMain } = await import("./host.ts");
+			return hostMain(rest, process.env);
+		}
 		case "test-runner":
 			return testRunner(rest);
 		case "web-server":

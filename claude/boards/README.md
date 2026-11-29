@@ -212,6 +212,8 @@ Run the compiled binary as `boards <command>` from inside the repo (The binary b
 | `run-log <run>` | prints a test run's log, while it runs or after |
 | `web` | starts the board's web UI on this machine, or reuses the one running, and prints its address |
 | `mcp` | serves the MCP tools over stdio, for Claude Code |
+| `serve [--port <port>] [--listen <address>]` | serves every board on this machine over HTTP behind the host's token (The board service below) |
+| `host setup [--port <port>]` | on macOS, makes this machine the board host: the token, and a launchd agent that runs `serve` from login (The board service below) |
 
 `COMMANDS` in `src/cli.ts` also lists four the usage leaves out. `fleet <tool> ...` runs the fleet's tools (The fleet's tools below), and `hook <event>` runs one of the board's hooks (The hook events below). `test-runner <board directory> <release>` and `web-server <board directory> <holder pid>` are the board's own background processes, which it starts as this program again (`selfCommand` in `src/self.ts`): the compiled binary with the subcommand, or from source Bun on `cli.ts` with it, so both work from the binary, where no `.ts` file exists on disk. From source the child runs from this directory with `.env` loading off and is handed the caller's directory in `BOARDS_CALLER_CWD`, so a `bunfig.toml` or `.env` in the repository a hook runs in is never loaded; the binary is compiled with both autoloads off.
 
@@ -340,6 +342,45 @@ To edit the page with hot reload, run `bun run dev` in `web/`. It seeds a throwa
 
 Without a board, every card command fails with a message telling an agent to ask the human to create one, while `mcp` still serves and each tool call answers with that message, and `hook` and `fleet` need no board; `where` prints the repo's key first.
 
+## The board service
+
+`boards serve` (`src/service.ts`) serves every board under this machine's boards root, and every operation of the storage interface, over HTTP, so sessions on other machines can use the boards of one host. It is its own process, apart from the web UI's server, and it reaches the boards only through `LocalBoards`, so every client's write is made on the host under the same locks and numbering as a local one. It listens on `0.0.0.0`, every IPv4 address, LAN and tailnet alike, on port 4580 unless `--port` says otherwise; `--listen` takes one IPv4 address instead.
+
+### The protocol
+
+Version 1, in `src/service-protocol.ts`, which holds what a client needs too. One route per operation, every one a POST:
+
+| Route | Runs |
+|---|---|
+| `POST /v1/store/<op>` | a `BoardsStore` operation on the host's root: `location`, `listBoards`, `createBoard` |
+| `POST /v1/boards/<PREFIX>/<op>` | a `BoardStore` operation on that board: every one in `BOARD_OPERATIONS`, `location` included |
+
+`board(config)` is not served: a client's handle on a board is its prefix in the route, and the host reads the board's config afresh from its own disk for every request, so a client never supplies one. The body is JSON, `{"args": [...]}`, the operation's arguments in the interface's order, each checked against `BOARD_OPERATIONS` or `STORE_OPERATIONS` before the store is called (400 when one is malformed). The answer is `{"result": ...}`, null for a void operation, or `{"error": {"name", "message"}}`. The error's name is `MoveRefused` or `StateDirRefused` for those two errors, matched by class since the binary's minifier renames classes, and `Error` for anything else, so a client rebuilds each with `rebuildError`; a missing card keeps its message, `No card <id> on this board`. Statuses are 401 without the token, 404 for a route, operation or board that is not there, 405 for a method other than POST, 400 for a malformed request, 409 for `MoveRefused`, 422 for any other error the store raised and 500 for a failure of the service itself. Bytes travel as `{"base64": "..."}`, only where the interface has them: the data of `appendRunLog` and `writeDoc`, which may also be a plain string, and the result of `readDoc`. A body may be up to 64 MiB.
+
+The release operations, `claimRelease`, `finishRelease` and `restartVanishedRuns`, are served as they are: a test run they start runs on the host, with the service's environment, and its pid is checked there. Whether a remote client's releases run there or on the pushing machine is CF-51.3's and CF-51.4's decision.
+
+### The token
+
+Every request carries `Authorization: Bearer <token>`. One without exactly that, a missing header, another scheme, a wrong token or one of another length, is refused with 401 before its route, its method or its body is looked at, so it reads and changes nothing. The comparison is of two HMACs under a key made at each start, with `timingSafeEqual`, so it takes the same time whatever was sent. The service logs one line per request, its time, method, path, status and duration, and its start; never a header, a query string or a body, so neither the token nor the `Authorization` header reaches its log, an answer, an event or a card.
+
+The token is 32 bytes from the CSPRNG, base64url, in `$XDG_CONFIG_HOME/boards-host/token`, else `~/.config/boards-host/token`: beside the boards root, outside every board's directory and so outside anything the service serves. The file is 0600 in a 0700 directory, and one that is a symlink, another user's or open to group or others is refused, by the service and the setup alike. `serve` reads it there, never from its command line or environment, and will not start without one. The setup makes it once and reuses it after. There is no rotation: delete the file and run the setup again, which makes a new one and restarts the service, then copy the new token to every client.
+
+### Setting a host up
+
+`/coder-fleet:board-host`, the plugin command, runs `boards.sh host setup` once on the host (`src/host.ts`). On a machine that is not macOS it refuses and sets nothing up. On macOS it makes or reuses the token, writes the launcher and the launchd user agent, loads the agent with `launchctl bootout`, `enable` and `bootstrap` in the user's `gui/<uid>` domain, so a rerun replaces the old agent, and prints the host's addresses, each marked LAN or tailnet (100.64.0.0/10), the token file's path, a line telling the human to run `cat <path>` in his own terminal to copy the token, and where each client machine takes the address and token: the boards host setting CF-51.3 builds, planned for `~/.config/boards-remote.json`, which nothing reads yet. The setup never prints the token, on success or in any error: it runs inside a Claude session, and the token never enters one. The plugin command tells the session never to read the token file.
+
+| File | What it is |
+|---|---|
+| `~/Library/LaunchAgents/ai.rzem.coder-fleet.boards-serve.plist` | the agent: RunAtLoad and KeepAlive, its output to the log, and only `PATH`, `XDG_CONFIG_HOME` and `XDG_STATE_HOME` from the setup's environment |
+| `<state directory>/host/boards-serve.sh` | the launcher the agent runs |
+| `<state directory>/host/serve.log` | the service's log |
+
+The state directory is the one Focus binding names. The agent never names a versioned path: a release binary is `<plugin data>/bin/boards-<version>` and a plugin update removes the old versions (`hooks/boards-binary.sh`), and the plugin cache's path is versioned too. So the launcher picks the newest `boards-<version>` in the data directory at each start and runs `serve` on it; when there is none, between a pruning and a fetch, it exits 1 and launchd starts it again shortly. A service already running keeps the binary it started on until it restarts. A setup run from a binary not named by version, a build in a checkout, makes a launcher that runs that one file, and says so. The setup refuses to run from source, which has no binary to start.
+
+### Limits
+
+Plain HTTP: the LAN carries the token in clear (`docs/limits.md`). The store's operations are synchronous, so the service answers one request at a time, and a lock a local hook holds keeps every client waiting for up to the lock's 5 seconds. macOS keeps at most 128 connections waiting to be accepted (`kern.ipc.somaxconn`), so a burst of more than that at once has the rest reset by the system before the service sees them; a client should open few connections at a time, and cannot tell whether a write on a reset connection was made.
+
 ## For hooks
 
 `boardForHook({ cwd, sessionId })` in `src/hook-board.ts` is where every board hook starts. It returns the board, or no board and a message the first time in a session and none after, so a hook in a repo without a board, or in a session with no `~/.config/boards` at all, does nothing and says so once.
@@ -351,5 +392,7 @@ Without a board, every card command fails with a message telling an agent to ask
 ## Tests
 
 `bun install --frozen-lockfile`, then `bun test`, in this directory. Every test runs in a temporary `XDG_CONFIG_HOME`, `HOME` and `TMPDIR` with throwaway git repos; the release tests also set `XDG_STATE_HOME` and push to a throwaway bare remote, and so do the web UI's, which start real servers on loopback and one on `0.0.0.0`, driven through loopback with a forged `Host` and through this machine's own network addresses. The web UI's tests drive its API and need no built page. `test/binary.test.ts` compiles this machine's binary with a stand-in page and starts the CLI, the MCP tools, the web server and the test runner from it; `test/mcp.test.ts` drives every MCP tool.
+
+`test/service.test.ts` drives the board service on loopback: every operation through a running server, each kind of refused token against a store that counts every touch, and five client processes filing cards and commenting on one card at once against the service in its own process. `test/host.test.ts` sets a host up in a temporary `HOME` with `launchctl` replaced by a recorder, so nothing is loaded, and runs the launcher across a plugin update.
 
 `test/scope.test.ts` is the scope guard: it keeps the board from growing what it was built without. It reads the CLI's commands (`COMMANDS` in `src/cli.ts`, the only words the CLI runs), the web API's operations (`WEB_OPERATIONS` in `src/web.ts`, the only ones it takes) and the paths `src/web.ts` writes, the card fields (`CARD_FIELDS`) and the columns, and fails on any name with a part that is one of `NON_GOALS` in the test: milestone, document, attachment, link, claim, submit, oracle, import, export or backup. It reads the MCP tools' names from `MCP_TOOLS` in `src/mcp.ts` too.

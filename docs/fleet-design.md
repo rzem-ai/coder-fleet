@@ -205,7 +205,7 @@ coder-fleet/
 │   │   ├── hooks/                     # hooks.json onto boards hook <event>: spawn -> In Progress, Blocker -> Blocked by Human, card gate -> Done, tag -> Released, Stop send-back; shims for the disabled-agents guard and the session-start fast-forward; boards-status.ts, the two lines under the prompt
 │   │   ├── scripts/                   # boards.sh, the launcher onto the board's binary; shims onto boards fleet: prune-worktrees.sh (run by /prune-worktrees), challenge-gate.py (run by the lead and spec-to-card), fleet-agents.sh (run by /agents), fleet-trunk.sh, fleet-exclude.py and editor-leftovers.py
 │   │   ├── workflows/                 # spec-to-card, review-round, deep-research
-│   │   ├── commands/                  # init, kickoff, work, board, agents, drain, goal-line, triage, ask, sweep, prune-worktrees
+│   │   ├── commands/                  # init, kickoff, work, board, board-host, agents, drain, goal-line, triage, ask, sweep, prune-worktrees
 │   │   └── templates/
 │   │       ├── project-settings.json  # extraKnownMarketplaces, agent, the task-tools flag, worktree.baseRef and the board permission rules, merged into each repo's .claude/settings.json
 │   │       ├── AGENTS.md              # skeleton with the glossary pointer
@@ -253,7 +253,7 @@ The mitigations, and where each lives:
 - `/sandbox` for bash, enabled in the same file, with the `sandbox.credentials` deny list populated - an empty list protects nothing - and network egress limited to an allowlist of domains.
 - `@anthropic-ai/sandbox-runtime` before any unattended `--dangerously-skip-permissions` run.
 - Read `.mcp.json` in any third-party plugin before enabling it (section 9).
-- Secrets on the host: none. Memory is each agent's own files in the project, the board is files under `~/.config/boards` with no token, the binary download is from the public repository with no credentials, and the only network calls the plugin's hooks make are that download, the session-start fast-forward's fetch and the test gate's `git ls-remote --tags origin`. `~/.config/coder-fleet/`, `~/.config/op` and the `op` CLI stay in the `permissions.deny` list and the sandbox's deny lists alongside `.env`, because they hold the human's own credentials, not the fleet's.
+- Secrets on the host: one, on a board host only. A machine set up with `/coder-fleet:board-host` keeps the board service's shared token at `~/.config/boards-host/token`, 0600 in a 0700 directory, which the setup never prints and a session never reads (`docs/limits.md` says what holding it allows). Otherwise none: memory is each agent's own files in the project, the board is files under `~/.config/boards` with no token, the binary download is from the public repository with no credentials, and the only network calls the plugin's hooks make are that download, the session-start fast-forward's fetch and the test gate's `git ls-remote --tags origin`. `~/.config/coder-fleet/`, `~/.config/op` and the `op` CLI stay in the `permissions.deny` list and the sandbox's deny lists alongside `.env`, because they hold the human's own credentials, not the fleet's.
 
 Hooks and MCP servers run on the host under `/sandbox` alone, so sandboxing bash is not sandboxing the session. And no hook scopes an agent's tool calls: what an agent may do is what its body tells it, and a program run through Bash writes wherever the process can. `docs/limits.md` records what that leaves open.
 
