@@ -80,7 +80,7 @@ This handoff is the only account of the run that anything downstream gets, so do
 - Verdict: request changes, on one must-fix finding, ranked above.
 - must fix: src/auth/session.ts:42 - isExpired compares the wrong way round, so an expired session validates.
 - low: src/auth/session.test.ts:18 - the test named "refreshes a session" only checks expiry; rename it in the fix round.
-- Read main...feature/refresh against the spec, specs/AUTH-3.md, and the card's criteria.
+- Read main...feature/refresh against the spec for AUTH-3, read with spec_read, and the card's criteria.
 
 ## Not done
 - None

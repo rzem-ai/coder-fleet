@@ -9,7 +9,7 @@ import { join, relative } from "node:path";
 // board's specs or runs directory as a place to read or edit a file: such a
 // line would send an agent to a directory a client machine does not have.
 const PLUGIN = join(import.meta.dir, "..", "..", "coder-fleet");
-const PARTS = ["agents", "skills", "commands", "references", "templates", "workflows"];
+const PARTS = ["agents", "skills", "commands", "references", "templates", "workflows", "hooks"];
 
 // A board's spec or run directory, as a path: under ~/.config/boards or
 // $XDG_CONFIG_HOME/boards, `<board>/specs/`, the board's `specs/` or
@@ -21,6 +21,9 @@ const PATHS = [
 	/<board>\/(?:specs|runs)\//,
 	/(?:Edit|Write|Read)\([^)]*boards[^)]*\/(?:specs|runs)/,
 	/'\/specs\/'/,
+	// A bare spec or run file, `specs/<id>.md`, not under another directory
+	// (a repo's old `docs/specs/` is a different thing) and not test-runs/.
+	/(?<![\w./-])(?:specs|runs)\/[^\s`'")]*\.(?:md|log)\b/,
 ];
 
 function files(dir: string): string[] {
@@ -53,9 +56,11 @@ describe("the plugin's instructions", () => {
 			"Specs and the reviewer's progress logs are not in the project at all: they live in the board's `specs/` and `runs/` under `~/.config/boards`",
 			"const specPath = '~/.config/boards/' + issue.split('-')[0] + '/specs/' + issue + '.md'",
 			"In scope: the one spec the brief names in the board's `specs/` directory",
+			"- Read main...feature/refresh against the spec, specs/AUTH-3.md, and the card's criteria.",
 		]) {
 			expect(offenders(old)).toEqual([old]);
 		}
 		expect(offenders("Read the spec the brief names with `spec_read`, by its issue.")).toEqual([]);
+		expect(offenders("A `.boards/`, `docs/specs/` or `docs/runs/` the old board left there, and test-runs/<run>.log.")).toEqual([]);
 	});
 });

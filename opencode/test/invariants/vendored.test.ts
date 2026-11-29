@@ -45,7 +45,7 @@ const DIVERGENT: Record<string, [string, string][]> = {
     ["7bfb1175dfafd374", "Both parsers anchor on the start of a line, so naming a pref"],
     ["766c5b215822ca08", "- Rate limiting on the endpoint, the card's third acceptance"],
     ["81cd2ab138441179", "- Blocker: The card caps a session at 7 days and the spec at"],
-    ["a04a92a27e70835d", "- Read main...feature/refresh against the spec, specs/AUTH-3"],
+    ["f2f30b0d4606dde8", "- Read main...feature/refresh against the spec for AUTH-3, r"],
   ],
   "humanize": [
   ],
