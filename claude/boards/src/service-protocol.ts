@@ -63,7 +63,7 @@ export const BOARD_OPERATIONS: Record<keyof BoardStore, Operation> = {
 	holdRun: { params: ["string", "object", "number", "object?"] },
 	recordRun: { params: ["string", "object", "object"] },
 	runLeases: { params: [] },
-	appendRunLog: { params: ["string", "data"] },
+	appendRunLog: { params: ["string", "data", "object?"] },
 	readRunLog: { params: ["string"] },
 	listDocs: { params: ["string"] },
 	readDoc: { params: ["string", "string"], bytesResult: true },

@@ -562,8 +562,8 @@ export class RemoteStore implements BoardStore {
 		return this.read("runLeases") as RunLease[];
 	}
 
-	appendRunLog(release: string, data: string | Uint8Array): void {
-		this.write("appendRunLog", release, encodeData(data));
+	appendRunLog(release: string, data: string | Uint8Array, holder?: RunHolder): void {
+		this.write("appendRunLog", release, encodeData(data), holder ?? null);
 	}
 
 	readRunLog(release: string): string | null {

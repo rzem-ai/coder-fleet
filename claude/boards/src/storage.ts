@@ -158,8 +158,10 @@ export interface BoardStore {
 	runLeases(): RunLease[];
 
 	// Test-run logs, test-runs/<release>.log: text, or a run's output byte
-	// for byte.
-	appendRunLog(release: string, data: string | Uint8Array): void;
+	// for byte. A held run's runner names itself as `holder`, and its output
+	// is refused once it no longer holds the run, so a runner that lost its
+	// claim writes nothing into the log of the one that took it over.
+	appendRunLog(release: string, data: string | Uint8Array, holder?: RunHolder): void;
 	readRunLog(release: string): string | null;
 
 	// Specs and run articles.

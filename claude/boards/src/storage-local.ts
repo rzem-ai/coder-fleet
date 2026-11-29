@@ -416,7 +416,11 @@ export class LocalStore implements BoardStore {
 		return this.releasesLocked(actor, (board) => restartVanishedNow(board, this.#env, actor));
 	}
 
-	appendRunLog(release: string, data: string | Uint8Array): void {
+	appendRunLog(release: string, data: string | Uint8Array, holder?: RunHolder): void {
+		if (holder) {
+			const lease = this.readLease(release);
+			if (!lease || !sameHolder(lease, holder)) throw new Error(`Run ${release} is no longer held by ${holder.name} (process ${holder.pid}), so its output was not kept`);
+		}
 		appendRunLogAt(this.paths.dir, release, data);
 	}
 

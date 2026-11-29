@@ -667,14 +667,14 @@ async function persist<T>(ms: number, call: () => T): Promise<T> {
 // A held run's log on the host, sent a second's output at a time, so a busy
 // suite makes few requests; output the host could not be sent is kept and
 // sent with the next.
-function heldLog(board: Board, release: string): { write: (data: string | Uint8Array) => void; flush: () => boolean; stop: () => void } {
+function heldLog(board: Board, release: string, holder: RunHolder): { write: (data: string | Uint8Array) => void; flush: () => boolean; stop: () => void } {
 	let pending: Uint8Array[] = [];
 	const enc = new TextEncoder();
 	const flush = (): boolean => {
 		if (!pending.length) return true;
 		const all = Buffer.concat(pending);
 		try {
-			board.store.appendRunLog(release, new Uint8Array(all));
+			board.store.appendRunLog(release, new Uint8Array(all), holder);
 			pending = [];
 			return true;
 		} catch (e) {
@@ -726,10 +726,12 @@ export async function runHeldRelease(prefix: string, release: string, gitDir: st
 				stop();
 			}
 		} catch {
-			// The host can't be reached: nobody else can take the run meanwhile.
+			// The host can't be reached from here. The lease is not renewed
+			// meanwhile, so once it runs out another machine may take the run
+			// over; the next renewal that reaches the host then finds it lost.
 		}
 	}, renewMs(lease));
-	const out = heldLog(board, release);
+	const out = heldLog(board, release, me);
 	// The log sent whole before the result is recorded, since the release's
 	// comment on a failure is its tail.
 	const sent = () =>
