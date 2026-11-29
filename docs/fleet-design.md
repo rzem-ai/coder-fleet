@@ -205,7 +205,7 @@ coder-fleet/
 │   │   ├── hooks/                     # hooks.json onto boards hook <event>: spawn -> In Progress, Blocker -> Blocked by Human, card gate -> Done, tag -> Released, Stop send-back; shims for the disabled-agents guard and the session-start fast-forward; boards-status.ts, the two lines under the prompt
 │   │   ├── scripts/                   # boards.sh, the launcher onto the board's binary; shims onto boards fleet: prune-worktrees.sh (run by /prune-worktrees), challenge-gate.py (run by the lead and spec-to-card), fleet-agents.sh (run by /agents), fleet-trunk.sh, fleet-exclude.py and editor-leftovers.py
 │   │   ├── workflows/                 # spec-to-card, review-round, deep-research
-│   │   ├── commands/                  # init, kickoff, work, board, agents, drain, goal-line, triage, ask, sweep, prune-worktrees
+│   │   ├── commands/                  # init, kickoff, work, board, board-host, agents, drain, goal-line, triage, ask, sweep, prune-worktrees
 │   │   └── templates/
 │   │       ├── project-settings.json  # extraKnownMarketplaces, agent, the task-tools flag, worktree.baseRef and the board permission rules, merged into each repo's .claude/settings.json
 │   │       ├── AGENTS.md              # skeleton with the glossary pointer
