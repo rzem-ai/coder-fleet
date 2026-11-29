@@ -7,7 +7,7 @@ import type { BoardConfig } from "./config.ts";
 import type { BoardEvent, LoggedEvent, Source } from "./events.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { RemoteRefused, type RemoteSetting } from "./remote-setting.ts";
-import { decodeBytes, encodeData, isEncodedBytes, rebuildError } from "./service-protocol.ts";
+import { decodeBytes, encodeData, isEncodedBytes, PREFIX_ROUTE, rebuildError } from "./service-protocol.ts";
 import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mutated, ReleaseNext, ReleaseResult } from "./storage.ts";
 
 // The second implementation of src/storage.ts: the boards of a boards host,
@@ -142,6 +142,20 @@ function theWorker(): Worker {
 	return worker;
 }
 
+// The shortest limit a hook calling the store runs under (hooks.json:
+// PreToolUse and SubagentStart, 20 s), less room for the rest of the hook.
+export const BACKSTOP_CAP_MS = 15_000;
+
+// How long a caller waits on the worker before giving it up: the longest a
+// request can rightly take (a connect alone, the retries' pauses, then the
+// request's whole timeout), a second more, and never past BACKSTOP_CAP_MS,
+// whatever the timeouts are set to.
+export function backstopMs(connectMs: number, responseMs: number, retries: number = RETRIES): number {
+	let pauses = 0;
+	for (let i = 1; i <= retries; i++) pauses += 150 * i;
+	return Math.min(BACKSTOP_CAP_MS, connectMs + pauses + connectMs + responseMs + 1_000);
+}
+
 function send(req: Request): Reply {
 	const w = theWorker();
 	const { port1, port2 } = new MessageChannel();
@@ -149,7 +163,7 @@ function send(req: Request): Reply {
 	w.postMessage({ port: port2, flag, req }, [port2]);
 	// The worker's own timeouts end every request; this one is the backstop
 	// for a worker that never answers at all.
-	const budget = (req.retries + 1) * (req.connectMs + req.responseMs + 500) + 1_000;
+	const budget = backstopMs(req.connectMs, req.responseMs, req.retries);
 	const waited = Atomics.wait(flag, 0, 0, budget);
 	const got = receiveMessageOnPort(port1);
 	port1.close();
@@ -256,8 +270,16 @@ export class RemoteClient {
 		return { host: this.host, url: this.url, unreachable: !!down && down.until > Date.now(), lastCopyMs: shown ? Date.now() - shown.time : null };
 	}
 
+	// A board's prefix comes from the host (its listBoards), so it is checked
+	// against the board's own rule before it goes into a URL or a path here.
+	private route(route: Route): string {
+		if (route === "store") return route;
+		if (!PREFIX_ROUTE.test(route)) throw new Error(`The boards host ${this.host} at ${this.url} named a board "${route.slice(0, 40)}", which is not a board prefix, so it was not reached`);
+		return route;
+	}
+
 	private path(route: Route, op: string): string {
-		return route === "store" ? `${this.url}/v1/store/${op}` : `${this.url}/v1/boards/${route}/${op}`;
+		return route === "store" ? `${this.url}/v1/store/${op}` : `${this.url}/v1/boards/${this.route(route)}/${op}`;
 	}
 
 	private request(route: Route, op: string, args: unknown[], probe: boolean): Reply {
@@ -279,6 +301,7 @@ export class RemoteClient {
 		if (reply.status === 401) {
 			throw new RemoteRefused(
 				`The boards host ${this.host} at ${this.url} refused this machine's token, so the board was not reached. Copy the host's current token and run \`boards remote set ${this.url}\` again, in your own terminal.`,
+				`${this.host} refused this machine's token`,
 			);
 		}
 		let body: { result?: unknown; error?: { name?: unknown; message?: unknown } };
@@ -306,7 +329,7 @@ export class RemoteClient {
 
 	private cacheFile(route: Route, op: string, args: unknown[]): string {
 		const name = args.length ? `${op}-${createHash("sha256").update(JSON.stringify(args)).digest("hex").slice(0, 16)}` : op;
-		return join(privateStateDir(this.env), "remote-cache", hostKey(this.url), route === "store" ? "_store" : route, `${name}.json`);
+		return join(privateStateDir(this.env), "remote-cache", hostKey(this.url), route === "store" ? "_store" : this.route(route), `${name}.json`);
 	}
 
 	private keep(route: Route, op: string, args: unknown[], result: unknown): void {
@@ -363,6 +386,7 @@ export class RemoteClient {
 	// ---- reads and writes ----
 
 	read(route: Route, op: string, args: unknown[] = []): unknown {
+		this.route(route);
 		const was = this.downNow();
 		if (was) return this.lastCopy(route, op, args, was);
 		const reply = this.request(route, op, args, !contacted.has(this.url));
@@ -376,6 +400,7 @@ export class RemoteClient {
 	}
 
 	write(route: Route, op: string, args: unknown[] = []): unknown {
+		this.route(route);
 		const what = route === "store" ? op : `${op} on ${route}`;
 		const was = this.downNow();
 		if (was) throw this.unreachable(was, what);
