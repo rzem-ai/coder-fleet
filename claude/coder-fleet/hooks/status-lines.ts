@@ -242,16 +242,26 @@ function bootSegs(b: Exclude<BootLine, { kind: "fleet" }>, tick: number): Seg[] 
 
 const cardLink = (board: BoardFacts | null, id: string) => (board?.web ? `${board.web}#${encodeURIComponent(id)}` : undefined);
 
+// A board on a boards host: which host, or that it can't be reached and how
+// old the last copy shown is.
+function remoteSegs(board: BoardFacts | null, between = "  ·  "): Seg[] {
+	const r = board?.remote;
+	if (!r) return [];
+	const host = clean(r.host);
+	if (!r.unreachable) return [{ text: `${between}on ${host}`, color: C.fg2 }];
+	return [{ text: `${between}${host} unreachable${r.lastCopy ? `, last copy ${clean(r.lastCopy)} old` : ""}`, color: C.yellow }];
+}
+
 function restSegs(board: BoardFacts | null): Seg[] {
 	const segs: Seg[] = [{ text: "· no agents working", color: C.fg2 }];
-	if (!board?.board) return segs;
+	if (!board?.board) return [...segs, ...remoteSegs(board)];
 	if (board.next) {
 		segs.push({ text: "  ·  next ", color: C.fg2 });
 		const href = cardLink(board, board.next);
 		segs.push({ text: board.next, color: C.fg1, ...(href ? { href } : {}) });
 	}
 	segs.push({ text: `  ·  blocked by human ${board.blockedByHuman}`, color: C.fg2 });
-	return segs;
+	return [...segs, ...remoteSegs(board)];
 }
 
 // The agents grouped by card: the card whose work started last first, so the
@@ -300,6 +310,7 @@ function agentSegs(v: View, level: number, actionRoom: number | null, wide = fal
 	if (folded > 0) {
 		segs.push({ text: `${shown.length ? between : ""}+${folded} card${folded === 1 ? "" : "s"}`, color: C.fg2 });
 	}
+	segs.push(...remoteSegs(v.board, between));
 	return segs;
 }
 

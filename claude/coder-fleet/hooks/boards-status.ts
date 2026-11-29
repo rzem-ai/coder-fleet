@@ -241,6 +241,16 @@ async function refreshIdent($: EngineInterface): Promise<void> {
 	await update($, identA, (prev) => ({ ...prev, model, project, branch }));
 }
 
+// The boards host a board is on, as the binary reports it, kept only when it
+// is the shape it should be: a short host name and an age like "12m".
+function remoteOf(v: unknown): Board["remote"] {
+	if (!v || typeof v !== "object") return null;
+	const r = v as { host?: unknown; unreachable?: unknown; lastCopy?: unknown };
+	if (typeof r.host !== "string" || !/^[A-Za-z0-9.:[\]_-]{1,64}$/.test(r.host)) return null;
+	const lastCopy = typeof r.lastCopy === "string" && /^[0-9]{1,4}[smhd]$/.test(r.lastCopy) ? r.lastCopy : null;
+	return { host: r.host, unreachable: r.unreachable === true, lastCopy };
+}
+
 // What the board says, from `boards fleet status-lines`, once the binary is
 // there.
 async function refreshBoard($: EngineInterface): Promise<void> {
@@ -256,6 +266,7 @@ async function refreshBoard($: EngineInterface): Promise<void> {
 		blockedByHuman: typeof b.blockedByHuman === "number" ? b.blockedByHuman : 0,
 		web: typeof b.web === "string" && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(b.web) ? b.web : null,
 		focus: typeof b.focus === "string" ? b.focus : null,
+		remote: remoteOf(b.remote),
 	}));
 }
 
