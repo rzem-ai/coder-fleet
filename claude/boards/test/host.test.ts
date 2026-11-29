@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Address, ensureHostToken, HostRefused, hostAddresses, LABEL, launcherScript, readHostToken, setupHost, tokenPath } from "../src/host.ts";
 import { World } from "./fixtures.ts";
@@ -60,6 +60,55 @@ describe("the token", () => {
 
 	it("is refused, not made, when the service starts without one", () => {
 		expect(() => readHostToken(envIn("token-none"))).toThrow(/no board service token/);
+	});
+
+	const refusal = (fn: () => unknown): string => {
+		try {
+			fn();
+		} catch (e) {
+			expect(e).toBeInstanceOf(HostRefused);
+			return (e as Error).message;
+		}
+		return "";
+	};
+
+	it("is refused when its directory is open to group or others, the file still 0600, and serve will not start", () => {
+		const CLI = join(import.meta.dir, "..", "src", "cli.ts");
+		for (const mode of [0o755, 0o750, 0o705, 0o770]) {
+			const env = envIn(`token-dir-${mode.toString(8)}`);
+			const { token } = ensureHostToken(env);
+			const dir = join(env.XDG_CONFIG_HOME, "boards-host");
+			chmodSync(dir, mode);
+			expect(statSync(tokenPath(env)).mode & 0o777).toBe(0o600);
+			const message = refusal(() => readHostToken(env));
+			expect(message).toBe(`${dir} can be read or written by group or others, so the board service will not use it. Remove it and run the setup again.`);
+			const serve = Bun.spawnSync([process.execPath, "--no-env-file", CLI, "serve", "--port", "0", "--listen", "127.0.0.1"], {
+				env: env as Record<string, string>,
+				stdout: "pipe",
+				stderr: "pipe",
+				timeout: 10_000,
+			});
+			expect(serve.exitCode).toBe(1);
+			expect(serve.stderr.toString()).toContain(`${dir} can be read or written by group or others`);
+			expect(serve.stdout.toString() + serve.stderr.toString()).not.toContain(token);
+		}
+	}, 30_000);
+
+	it("is refused when the file or its directory belongs to another user, and the refusal never carries it", () => {
+		const env = envIn("token-owner");
+		const { token } = ensureHostToken(env);
+		const dir = join(env.XDG_CONFIG_HOME, "boards-host");
+		// Only root can make a path another user owns, so lstat says one is.
+		const ownedByAnother = (who: string) => (p: string) => {
+			const real = lstatSync(p);
+			return p === who ? Object.assign(Object.create(Object.getPrototypeOf(real)), real, { uid: real.uid + 1 }) : real;
+		};
+		for (const who of [dir, tokenPath(env)]) {
+			const message = refusal(() => readHostToken(env, ownedByAnother(who)));
+			expect(message).toBe(`${who} belongs to another user, so the board service will not use it. Remove it and run the setup again.`);
+			expect(message).not.toContain(token);
+		}
+		expect(readHostToken(env)).toBe(token);
 	});
 });
 

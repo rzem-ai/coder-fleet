@@ -35,9 +35,13 @@ function refuse(path: string, why: string): never {
 	throw new HostRefused(`${path} ${why}, so the board service will not use it. Remove it and run the setup again.`);
 }
 
+// How the checks look at a path: lstat, which a test replaces to show a path
+// another user owns, since only root can make one.
+export type Lstat = (path: string) => ReturnType<typeof lstatSync>;
+
 // A path that is this user's own and closed to group and others.
-function checkPrivate(path: string, kind: "directory" | "file"): void {
-	const st = lstatSync(path);
+function checkPrivate(path: string, kind: "directory" | "file", lstat: Lstat = lstatSync): void {
+	const st = lstat(path);
 	const uid = process.getuid?.();
 	if (st.isSymbolicLink()) refuse(path, "is a symlink");
 	if (kind === "directory" ? !st.isDirectory() : !st.isFile()) refuse(path, `is not a ${kind}`);
@@ -59,11 +63,11 @@ function privateDir(dir: string): string {
 const TOKEN = /^[A-Za-z0-9_-]{43,}$/;
 
 // The token, as the service reads it at start.
-export function readHostToken(env: Env = process.env): string {
+export function readHostToken(env: Env = process.env, lstat: Lstat = lstatSync): string {
 	const path = tokenPath(env);
 	try {
-		checkPrivate(dirname(path), "directory");
-		checkPrivate(path, "file");
+		checkPrivate(dirname(path), "directory", lstat);
+		checkPrivate(path, "file", lstat);
 	} catch (e) {
 		if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new HostRefused(`There is no board service token at ${path}: run the setup on this machine first (/coder-fleet:board-host).`);
 		throw e;
