@@ -6,7 +6,7 @@ effort: medium
 # isolation is omitted on purpose, an agent that writes nothing in the project has nothing to isolate.
 # Write and Edit are for your memory, and in break or use mode for files outside the project.
 memory: project
-tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_coder-fleet_boards__spec_read, mcp__plugin_coder-fleet_boards__run_article_append, mcp__plugin_coder-fleet_boards__run_article_write
+tools: Read, Grep, Glob, Bash, Write, Edit, mcp__plugin_coder-fleet_boards__card_read, mcp__plugin_coder-fleet_boards__spec_read, mcp__plugin_coder-fleet_boards__run_article_append, mcp__plugin_coder-fleet_boards__run_article_write
 disallowedTools: NotebookEdit
 color: red
 skills:

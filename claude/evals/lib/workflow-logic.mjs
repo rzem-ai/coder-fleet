@@ -1876,17 +1876,17 @@ const cardGateCalls = (calls) => calls.filter((c) => c.opts.label === 'card gate
   check('silent-card-gate-stop-named', 'and is its own stop reason, not a yes', result.stopped === 'card gate returned nothing' && result.approved === false, [result.stopped, result.approved])
 }
 
-// The reviewer has no board MCP server and its Bash cannot run the board, so it
-// reads the card as a file. The card's id names its board's directory under
-// the boards root (CF-207), so every round's verdict is pointed at that file,
-// whichever checkout it started in, with or without a main checkout pinned.
+// The reviewer reads the card through the board's card_read tool, which its
+// tools line carries, never as a file, since a board on a boards host has no
+// file on this machine (CF-51.4): every round's verdict is pointed at the
+// tool, whichever checkout it started in, with or without a main checkout pinned.
 {
   const { calls } = await runWorkflow('review-round.js', FIX, responder())
   const verdicts = calls.filter((c) => c.opts.agentType === 'coder-fleet:reviewer')
   check(
     'reviewer-reads-live-card',
-    'every round\'s reviewer is pointed at the card file in its board\'s directory',
-    verdicts.length >= 2 && verdicts.every((c) => c.prompt.includes('~/.config/boards/X/cards/X-1.md') && c.prompt.includes('$XDG_CONFIG_HOME/boards/X/cards/X-1.md')),
+    'every round\'s reviewer reads the card through the board\'s card_read tool, never as a file',
+    verdicts.length >= 2 && verdicts.every((c) => c.prompt.includes('mcp__plugin_coder-fleet_boards__card_read tool, once, with id X-1') && !/config\/boards/.test(c.prompt)),
     verdicts.map((c) => c.prompt.split('\n\n').find((p) => /board card/.test(p))),
   )
   check(
@@ -1903,8 +1903,8 @@ const cardGateCalls = (calls) => calls.filter((c) => c.opts.label === 'card gate
   const para = v ? v.prompt.split('\n\n').find((p) => /board card/.test(p)) || '' : ''
   check(
     'reviewer-card-without-main',
-    'with no main checkout pinned, the reviewer reads the same card file',
-    para.includes('~/.config/boards/X/cards/X-1.md') && !/started in/.test(para),
+    'with no main checkout pinned, the reviewer reads the same card through card_read',
+    para.includes('mcp__plugin_coder-fleet_boards__card_read tool, once, with id X-1') && !/started in/.test(para),
     para,
   )
 }
