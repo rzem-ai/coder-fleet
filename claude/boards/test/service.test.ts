@@ -85,6 +85,24 @@ describe("a request without the right token", () => {
 		expect(counted.touches()).toBe(startTouches);
 	});
 
+	// CF-51.2 review round 3: the log carries the path alone, so a token sent
+	// in a query string, by a client that should never send one, is not kept.
+	it("never logs a query string, so a token sent in one stays out of the log", async () => {
+		const served = serveBoards({ boards: new LocalBoards(w.boardsRoot, w.env), token: TOKEN, port: 0, hostname: "127.0.0.1", log: (l) => lines.push(l) });
+		try {
+			const ok = await post(served, `/v1/store/listBoards?token=${TOKEN}`);
+			expect(ok.status).toBe(200);
+			const refused = await post(served, `/v1/store/listBoards?token=${TOKEN}`, [], {});
+			expect(refused.status).toBe(401);
+		} finally {
+			served.stop(true);
+		}
+		expect(lines.some((l) => l.includes("POST /v1/store/listBoards 200"))).toBe(true);
+		expect(lines.some((l) => l.includes("POST /v1/store/listBoards 401"))).toBe(true);
+		expect(lines.join("\n")).not.toContain(TOKEN);
+		expect(lines.join("\n")).not.toContain("token=");
+	});
+
 	it("never puts the token, or any of the refused headers, in the log", () => {
 		expect(lines.length).toBeGreaterThan(cases.length);
 		const log = lines.join("\n");

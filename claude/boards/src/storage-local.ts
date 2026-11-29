@@ -397,10 +397,10 @@ export function openLocalBoard(dir: string, env: Env = process.env): Board {
 	return { paths, config, store: new LocalStore(paths, config, env) };
 }
 
-// The board behind `store`, with its local layout.
+// The board behind `store`: with its local layout when it is on this
+// machine, and without one when it is a boards host's.
 export function boardOf(store: BoardStore, config: BoardConfig): Board {
-	if (!(store instanceof LocalStore)) throw new Error(`The board ${config.prefix} is not on this machine`);
-	return { paths: store.paths, config, store };
+	return store instanceof LocalStore ? { paths: store.paths, config, store } : { config, store };
 }
 
 // The local primitive behind a board, for updateCard.

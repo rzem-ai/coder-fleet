@@ -213,7 +213,7 @@ describe("the setup", () => {
 		expect(first.message).toContain(`Token file (a new token): ${tokenPath(env)}`);
 		expect(first.message).toContain(`run this in your own terminal, not in a Claude session: cat '${tokenPath(env)}'`);
 		expect(first.message).not.toContain(token);
-		expect(first.message).toContain("On each other machine, put one address and the token in the boards host setting");
+		expect(first.message).toContain("On each other machine, run `boards remote set <address>` with one of the addresses above, in your own terminal");
 	});
 
 	it("on a rerun keeps the token, replaces the agent and its files, and says the token is the one made before", () => {

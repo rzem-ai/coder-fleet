@@ -9,14 +9,18 @@ import { join, relative } from "node:path";
 const SRC = join(import.meta.dir, "..", "src");
 
 // The storage module: the interface, its local implementation, the lock and
-// atomic-write primitives it uses, and the layout it lays boards out by.
-const STORAGE = ["storage.ts", "storage-local.ts", "lock.ts", "paths.ts"];
+// atomic-write primitives it uses, and the layout it lays boards out by; and
+// the remote implementation, whose only files are its last copies, in the
+// state directory.
+const STORAGE = ["storage.ts", "storage-local.ts", "storage-remote.ts", "lock.ts", "paths.ts"];
 
 // The only other files that may touch the filesystem at all, each with what
 // it touches. None of it is a board's directory.
 const FS_ALLOWED: Record<string, string> = {
 	"focus.ts": "each checkout's focus and agent bindings, in the state directory",
 	"host.ts": "the board service's token, beside the boards root, its launcher and log in the state directory, and its launchd agent",
+	"remote-setting.ts": "the boards host setting, the address and the token, beside the boards root",
+	"private-files.ts": "the checks on the token's file and directory, on the host and on a client",
 	"hook-board.ts":"the once-per-session no-board markers, in the state directory",
 	"web.ts": "the web UI's state file and lock, in the state directory, and the built page",
 	"web-server.ts": "the web UI's state file, in the state directory",

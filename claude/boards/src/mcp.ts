@@ -21,6 +21,7 @@ import { addDependency, dependenciesDone, dependenciesOf, removeDependency } fro
 import { clearFocus, focusBase, setFocus } from "./focus.ts";
 import { moveCard, takeNext } from "./moves.ts";
 import type { Env } from "./paths.ts";
+import { takeLastCopyNotice } from "./storage-remote.ts";
 import { startWebUI, webMessage } from "./web.ts";
 
 type Args = Record<string, unknown>;
@@ -290,14 +291,21 @@ export const MCP_TOOLS: readonly Tool[] = [
 const INSTRUCTIONS =
 	"This is the repository's board, kept under ~/.config/boards. File, read, list and edit cards, tick their checklists, comment, add and tick Actions for Human and bind this checkout's focus with these tools. Never move a card's column but out of Draft into Backlog: the fleet's hooks, the gates and the human own every other move. Lists count from 0.";
 
-// One tool call: its text, or its error as a tool error.
+// One tool call: its text, or its error as a tool error. When a read in it
+// was answered from the last copy of a boards host's board, the text ends
+// with a paragraph saying so and how old the copy is.
 export function callTool(name: string, args: Args, ctx: Context): { content: { type: "text"; text: string }[]; isError?: true } {
 	const tool = MCP_TOOLS.find((t) => t.name === name);
+	takeLastCopyNotice();
+	const withNotice = (text: string) => {
+		const notice = takeLastCopyNotice();
+		return notice ? `${text}\n\n${notice}` : text;
+	};
 	try {
 		if (!tool) throw new Error(`No tool ${name}`);
-		return { content: [{ type: "text", text: tool.run(args, ctx) }] };
+		return { content: [{ type: "text", text: withNotice(tool.run(args, ctx)) }] };
 	} catch (e) {
-		return { content: [{ type: "text", text: (e as Error).message }], isError: true };
+		return { content: [{ type: "text", text: withNotice((e as Error).message) }], isError: true };
 	}
 }
 

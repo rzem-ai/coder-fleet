@@ -3,7 +3,9 @@ import type { ListName } from "./checklists.ts";
 import type { BoardConfig } from "./config.ts";
 import type { BoardEvent, LoggedEvent, Source } from "./events.ts";
 import { boardsRoot, type Env } from "./paths.ts";
+import { readRemoteSetting } from "./remote-setting.ts";
 import { LocalBoards } from "./storage-local.ts";
+import { RemoteBoards } from "./storage-remote.ts";
 
 // The one way in to what a board keeps: every read and write of a board's
 // directory goes through a BoardStore, and every read of the boards root
@@ -27,7 +29,8 @@ import { LocalBoards } from "./storage-local.ts";
 // Errors are thrown as they are today: a refused move as MoveRefused (by its
 // name), a missing card as an Error whose message starts "No card ".
 //
-// The only implementation is the local filesystem one, src/storage-local.ts.
+// Two implementations: the local filesystem, src/storage-local.ts, and a
+// boards host's, over its service, src/storage-remote.ts.
 
 // Where a board's parts are, for messages and the event trail only: never
 // opened by anything outside the implementation. A remote implementation
@@ -141,8 +144,19 @@ export interface BoardsStore {
 	board(config: BoardConfig): BoardStore;
 }
 
-// The boards this environment reaches. Today, always the local root, whose
-// boards keep `env` on this side to start test runs with.
+// The boards this environment reaches: the boards host's, through its
+// service, while this machine's boards host setting is there
+// (src/remote-setting.ts, src/storage-remote.ts); else the local root, whose
+// boards keep `env` on this side to start test runs with. A setting that is
+// there but refused throws: it never falls back to the local root.
 export function boardsStore(env: Env = process.env): BoardsStore {
+	const remote = readRemoteSetting(env);
+	if (remote) return new RemoteBoards(remote, env);
+	return new LocalBoards(boardsRoot(env), env);
+}
+
+// The boards on this machine's own disk, whatever the setting says: what the
+// board service serves.
+export function localBoardsStore(env: Env = process.env): BoardsStore {
 	return new LocalBoards(boardsRoot(env), env);
 }

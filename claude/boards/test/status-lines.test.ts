@@ -43,6 +43,35 @@ describe("the lines under the prompt match the design", () => {
 		expect(plain.button).toBe(true);
 	});
 
+	// CF-51.3: a board on a boards host says so, and when the host can't be
+	// reached, how old the last copy shown is.
+	it("names the boards host a board is on, and the last copy's age while it can't be reached", () => {
+		const rest = DESIGN.find((s) => s.name === "no agents");
+		if (!rest) throw new Error("no rest state");
+		const on = { board: true, next: "CF-26", blockedByHuman: 0, web: null };
+		const up = buildLines({ ...rest.view, board: { ...on, remote: { host: "eddie", unreachable: false, lastCopy: null } } });
+		expect(runs(up.line2).at(-1)).toEqual(["  ·  blocked by human 0  ·  on eddie", "f2"]);
+		const down = buildLines({ ...rest.view, board: { ...on, remote: { host: "eddie", unreachable: true, lastCopy: "12m" } } });
+		expect(runs(down.line2).at(-1)).toEqual(["  ·  eddie unreachable, last copy 12m old", "yellow"]);
+		const cold = buildLines({ ...rest.view, board: { board: false, next: null, blockedByHuman: 0, web: null, remote: { host: "eddie", unreachable: true, lastCopy: null } } });
+		expect(runs(cold.line2)).toEqual([
+			["· no agents working", "f2"],
+			["  ·  eddie unreachable", "yellow"],
+		]);
+	});
+
+	// CF-51.3 review round 1: a refused boards host setting is said, and why.
+	it("says the boards host setting is refused, and why", () => {
+		const rest = DESIGN.find((s) => s.name === "no agents");
+		if (!rest) throw new Error("no rest state");
+		const refused = buildLines({ ...rest.view, board: { board: false, next: null, blockedByHuman: 0, web: null, remote: { refused: true, reason: "token can be read or written by group or others" } } });
+		expect(runs(refused.line2)).toEqual([
+			["· no agents working", "f2"],
+			["  ·  boards host setting refused: token can be read or written by group or others", "red"],
+		]);
+		expect(refused.button).toBe(false);
+	});
+
 	it("draws no button and no board figures in a repo without a board", () => {
 		const rest = DESIGN.find((s) => s.name === "no agents");
 		if (!rest) throw new Error("no rest state");

@@ -9,6 +9,7 @@ import { alive } from "./lock.ts";
 import { MoveRefused, moveCard, returnFromBlock } from "./moves.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { selfCommand } from "./self.ts";
+import { REMOTE_RELEASES, remoteOf } from "./storage-remote.ts";
 
 // The test gate. A release names its cards on one line of its annotated tag's
 // message, `Cards: XY-1, XY-2`. Once the tag is on the origin remote, the
@@ -387,6 +388,7 @@ function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: st
 // Returns a line for the session's context per release.
 export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: string | undefined, only: "on-base" | ReadonlySet<string>): string[] {
 	const onBaseOnly = only === "on-base";
+	if (onBaseOnly && remoteOf(board.store) && waitingRuns(board)) return [REMOTE_RELEASES];
 	const gitDir = commonDir(cwd, env);
 	if (!gitDir) return [];
 	const claimed = claimedTags(board);
@@ -397,6 +399,9 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 		const cards = (cardsLine(messages.get(t.object) ?? "") ?? []).filter((c) => id.test(c));
 		return cards.length ? [{ ...t, cards, gitDir }] : [];
 	});
+	// A board on a boards host: its test runs are CF-51.4's, so nothing is
+	// claimed or started from here, and the session is told once.
+	if (remoteOf(board.store)) return named.length ? [REMOTE_RELEASES] : [];
 	if (!named.length) return [];
 	const pushed = remoteTagObjects(cwd, env);
 	if (!pushed) return [];
@@ -416,8 +421,17 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 // At every session start: a release still waiting on its run, whose process
 // has gone without a result, gets its run started again. Returns a line per
 // restart.
+// On a board on a boards host, none: a run's process is on whichever machine
+// started it, and releaseCatchUp says why.
 export function restartVanishedRuns(board: Board, actor?: string): string[] {
+	if (remoteOf(board.store)) return [];
 	return board.store.restartVanishedRuns(actor);
+}
+
+// Whether a release is still waiting on its run.
+function waitingRuns(board: Board): boolean {
+	const { started, finished } = releases(board);
+	return started.some((r) => r.run === r.release && !finished.has(r.release));
 }
 
 // The work of restartVanishedRuns, which the board's store does holding the

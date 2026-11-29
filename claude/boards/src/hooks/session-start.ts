@@ -10,24 +10,32 @@
 // must never hold up a stop.
 //
 // With a board it also names the board's directory, where specs live, so the
-// lead can name their paths in a brief.
+// lead can name their paths in a brief; for a board on a boards host, it names
+// the host instead, and says when what it read was the last copy fetched.
 //
 // It also clears the checkout's focus on a new, cleared or resumed session,
 // and keeps it on a compaction (focusOnSessionStart in src/hook-moves.ts), and
 // on every start but a compaction returns cards stranded in Blocked by Human
 // with every action ticked (returnStranded there).
+import type { Board } from "../board.ts";
 import { boardForHook } from "../hook-board.ts";
 import { focusOnSessionStart, returnStranded } from "../hook-moves.ts";
 import { StateDirRefused } from "../paths.ts";
 import { releaseCatchUp, restartVanishedRuns } from "../releases.ts";
+import { RemoteRefused } from "../remote-setting.ts";
+import { remoteOf, RemoteUnreachable, takeLastCopyNotice } from "../storage-remote.ts";
 
 const CHECK_FIRST =
 	"This repo has a board. Before starting work, check it: take the top card in Next, or the card this checkout is bound to.";
 const RECONCILE =
 	"Before you stop, reconcile the board: tick what you finished, comment on what you didn't, and raise a `Blocker:` line for anything only the human can decide.";
 
-function whereLine(dir: string): string {
-	return `The board's directory is ${dir}: a spec is specs/<issue>.md there.`;
+function whereLine(board: Board): string {
+	const host = remoteOf(board.store);
+	if (host) {
+		return `The board is on the boards host ${host.host} (${host.url}), not on this machine: its directory, ${board.store.location.dir}, is on the host, so its specs (specs/<issue>.md there) can't be read from here until CF-51.4.`;
+	}
+	return `The board's directory is ${board.store.location.dir}: a spec is specs/<issue>.md there.`;
 }
 
 // Any unexpected error ends it with nothing printed; it never fails a session.
@@ -50,7 +58,16 @@ try {
 		if (e instanceof StateDirRefused) focusLine = e.message;
 		else process.stderr.write(`board: could not clear the focus: ${(e as Error).message}\n`);
 	}
-	const { board, message } = boardForHook({ cwd, sessionId: input.session_id });
+	// A boards host that can't be reached, with no last copy to resolve the
+	// board from, or one that refuses the token, is said plainly.
+	let board: Board | null = null;
+	let message: string | null = null;
+	try {
+		({ board, message } = boardForHook({ cwd, sessionId: input.session_id }));
+	} catch (e) {
+		if (!(e instanceof RemoteUnreachable || e instanceof RemoteRefused)) throw e;
+		message = `${e.message} The board's hooks can't reach the board in this session until it does.`;
+	}
 	// The test gate's catch-up, on every start but a compaction: a release run
 	// whose process vanished starts again, and a release tag pushed outside any
 	// session starts its gate now (src/releases.ts).
@@ -69,7 +86,13 @@ try {
 			process.stderr.write(`board: the stranded-card sweep failed: ${(e as Error).message}\n`);
 		}
 	}
-	const context = [board ? `${CHECK_FIRST}\n${RECONCILE}\n${whereLine(board.store.location.dir)}` : message, focusLine, ...releaseLines].filter(Boolean).join("\n");
+	let where = "";
+	try {
+		where = board ? whereLine(board) : "";
+	} catch (e) {
+		process.stderr.write(`board: could not say where the board is: ${(e as Error).message}\n`);
+	}
+	const context = [board ? `${CHECK_FIRST}\n${RECONCILE}${where ? `\n${where}` : ""}` : message, focusLine, ...releaseLines, takeLastCopyNotice()].filter(Boolean).join("\n");
 	if (context) {
 		process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: context } })}\n`);
 	}

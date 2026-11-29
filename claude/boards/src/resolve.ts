@@ -36,7 +36,7 @@ export function keysFor(checkout: Checkout): { url: BoardKey | null; path: Board
 // stops this repo's). There is no index: every resolve reads the configs, so
 // nothing can go stale.
 export interface Found {
-	paths: BoardPaths;
+	paths?: BoardPaths; // absent for a board on a boards host
 	config: BoardConfig;
 	store: BoardStore;
 }

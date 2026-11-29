@@ -37,7 +37,17 @@ export type LinesAgent = {
 };
 
 // What the board says, from `boards fleet status-lines`.
-export type LinesBoard = { board: boolean; next: string | null; blockedByHuman: number; web: string | null; focus: string | null };
+export type LinesBoard = {
+	board: boolean;
+	next: string | null;
+	blockedByHuman: number;
+	web: string | null;
+	focus: string | null;
+	// A board on a boards host: the host, whether it answered, and the age of
+	// the last copy shown when it did not; or the boards host setting refused,
+	// with why in a few words.
+	remote?: { host: string; unreachable: boolean; lastCopy: string | null } | { refused: true; reason: string } | null;
+};
 
 // The redraw clock: the time of the last tick, and how many there have been.
 export type LinesClock = { now: number; tick: number };
