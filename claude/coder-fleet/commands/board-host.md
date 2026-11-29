@@ -10,7 +10,7 @@ The token must never enter this session. The setup prints where the token file i
 
 1. Run `"${CLAUDE_PLUGIN_ROOT}/scripts/boards.sh" host setup` with Bash. When the human gave a port as this command's argument, add `--port <port>`; otherwise the default port 4580 is used. Run nothing else.
 2. If it exits with anything but 0, print its output and stop. A machine that is not macOS gets a plain refusal, and nothing was set up.
-3. Otherwise print its output to the human exactly as it is: the agent it loaded, its log, the addresses with LAN or tailnet beside each, the token file's path, and the line telling him which command to run in his own terminal to copy the token. Relay that line as it is and run nothing it names. Tell the human to copy one address and the token to each other machine.
+3. Otherwise print its output to the human exactly as it is: the agent it loaded, its log, the addresses with LAN or tailnet beside each, the token file's path, and the line telling him which command to run in his own terminal to copy the token. Relay that line as it is and run nothing it names. Tell the human that on each other machine he runs the boards CLI's `remote set <address>` in his own terminal, with one of the addresses, and gives it the token at its hidden prompt. Never run `remote set` yourself, on this machine or any other: it takes the token.
 
 To change the token, the human deletes the token file and runs this command again; there is no other rotation.
 

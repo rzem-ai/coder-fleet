@@ -22,10 +22,6 @@ import { DEFAULT_PORT } from "./service-protocol.ts";
 
 export const LABEL = "ai.rzem.coder-fleet.boards-serve";
 
-// Where the client setting CF-51.3 builds is planned to live. Nothing reads
-// it yet; the setup names it so the human knows where the values will go.
-export const CLIENT_SETTING_PLACEHOLDER = "~/.config/boards-remote.json";
-
 export class HostRefused extends Error {}
 
 export function tokenPath(env: Env = process.env): string {
@@ -290,7 +286,7 @@ export function setupHost(opts: SetupOptions): SetupResult {
 		`Token file${created ? " (a new token)" : " (the token made before)"}: ${tokenFile}`,
 		`To copy the token, run this in your own terminal, not in a Claude session: cat ${shellQuote(tokenFile)}`,
 		"",
-		`On each other machine, put one address and the token in the boards host setting, planned for ${CLIENT_SETTING_PLACEHOLDER}; CF-51.3 builds it, and nothing reads it yet.`,
+		"On each other machine, run `boards remote set <address>` with one of the addresses above, in your own terminal, not in a Claude session, and give it the token at its hidden prompt. That machine's sessions then use this machine's boards.",
 	].join("\n");
 	return { message, launcher, plist: plistPath, log };
 }
