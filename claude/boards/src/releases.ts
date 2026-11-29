@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { type Board, boardAt } from "./board.ts";
+import { type Board, boardAt, boardByPrefix } from "./board.ts";
 import { cardExists, idPattern, readCard } from "./cards.ts";
 import { addComment } from "./comments.ts";
 import { appendEvent, type BoardEvent, type LoggedEvent, readEvents } from "./events.ts";
@@ -10,8 +10,7 @@ import { type Machine, thisMachine } from "./machine.ts";
 import { MoveRefused, moveCard, returnFromBlock } from "./moves.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { selfCommand } from "./self.ts";
-import { boardsStore, type RunHolder, type RunLease } from "./storage.ts";
-import { boardOf } from "./storage-local.ts";
+import type { RunHolder, RunLease } from "./storage.ts";
 import { formatAge, remoteOf, RemoteUnreachable } from "./storage-remote.ts";
 
 // The test gate. A release names its cards on one line of its annotated tag's
@@ -694,15 +693,6 @@ function heldLog(board: Board, release: string): { write: (data: string | Uint8A
 		flush,
 		stop: () => clearInterval(timer),
 	};
-}
-
-// The board a held runner opens: the one with `prefix` among the boards this
-// machine reaches, the boards host's.
-function boardByPrefix(prefix: string, env: Env): Board {
-	const root = boardsStore(env);
-	const config = root.listBoards().find((c) => c.prefix === prefix);
-	if (!config) throw new Error(`No board ${prefix} among the boards this machine reaches`);
-	return boardOf(root.board(config), config);
 }
 
 // A held run itself, in its own process (`test-runner --held <PREFIX>

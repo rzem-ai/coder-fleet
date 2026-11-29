@@ -8,7 +8,7 @@
 // process exits when the server stops.
 import { existsSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
-import { boardAt } from "./board.ts";
+import { boardAt, boardByPrefix } from "./board.ts";
 import { webConfig } from "./config.ts";
 import { alive, withLock } from "./lock.ts";
 import { DIST, LOOPBACK, readWebState, serveWeb, webStatePaths, writeWebState } from "./web.ts";
@@ -17,7 +17,8 @@ const CHECK_MS = 1_000;
 
 export function webServer(args: string[]): Promise<never> {
 	const [dir, holderArg] = args;
-	const board = boardAt(dir ?? "");
+	// `--board=<PREFIX>`: a boards host's board, through this machine's store.
+	const board = dir?.startsWith("--board=") ? boardByPrefix(dir.slice("--board=".length)) : boardAt(dir ?? "");
 	const { state, lock } = webStatePaths(board.config.prefix);
 	const holders = [Number(holderArg)];
 	const { server, want } = listen();

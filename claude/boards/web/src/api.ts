@@ -17,6 +17,9 @@ export interface BoardView {
   dir: string;
   columns: string[];
   cards: CardSummary[];
+  // The boards host's board, when this machine shows its last copy because
+  // the host can't be reached: what to say, with the copy's age.
+  notice?: string | null;
 }
 
 export interface Item {
@@ -46,6 +49,8 @@ export interface Run {
   tag: string;
   commit: string;
   state: string;
+  machine?: string; // the machine a run on a board on a boards host runs on
+  here?: boolean;
 }
 
 export interface Target {
