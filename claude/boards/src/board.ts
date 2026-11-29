@@ -30,8 +30,8 @@ export interface Board {
 }
 
 // The board in `dir`, opened by its directory rather than from a checkout.
-export function boardAt(dir: string): Board {
-	return openLocalBoard(dir);
+export function boardAt(dir: string, env: Env = process.env): Board {
+	return openLocalBoard(dir, env);
 }
 
 // One letter, then up to nine letters or digits; typed in either case and

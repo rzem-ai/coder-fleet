@@ -353,7 +353,7 @@ function startRelease(board: Board, t: PushedTag & { cards: string[]; gitDir: st
 			...(run ? { run } : {}),
 			...(actor ? { actor } : {}),
 		},
-		!run ? { finish: "failed" } : green ? { finish: "passed" } : !command ? { finish: "untested" } : { startRun: { env } },
+		!run ? { finish: "failed" } : green ? { finish: "passed" } : !command ? { finish: "untested" } : { startRun: true },
 		actor,
 	);
 	if (!claimed) return null;
@@ -416,12 +416,12 @@ export function releaseCatchUp(board: Board, cwd: string, env: Env, actor: strin
 // At every session start: a release still waiting on its run, whose process
 // has gone without a result, gets its run started again. Returns a line per
 // restart.
-export function restartVanishedRuns(board: Board, env: Env = process.env, actor?: string): string[] {
-	return board.store.restartVanishedRuns(env, actor);
+export function restartVanishedRuns(board: Board, actor?: string): string[] {
+	return board.store.restartVanishedRuns(actor);
 }
 
 // The work of restartVanishedRuns, which the board's store does holding the
-// releases lock.
+// releases lock, with the environment the board was opened with.
 export function restartVanishedNow(board: Board, env: Env, actor?: string): string[] {
 	const { started, finished, events } = releases(board);
 	const lines: string[] = [];
@@ -452,7 +452,7 @@ function tail(text: string, lines: number): string {
 // applies the result to the release's cards. A run whose result is already
 // recorded only applies it.
 export async function runRelease(boardDir: string, release: string, env: Env = process.env): Promise<void> {
-	const board = boardAt(boardDir);
+	const board = boardAt(boardDir, env);
 	const rel = releases(board).started.find((e) => e.release === release && e.run === release);
 	if (!rel) throw new Error(`No release ${release} waiting on a run on ${board.config.prefix}`);
 	const log = (data: string | Uint8Array) => board.store.appendRunLog(release, data);

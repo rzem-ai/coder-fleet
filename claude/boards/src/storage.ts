@@ -19,6 +19,11 @@ import { LocalBoards } from "./storage-local.ts";
 // CardMutation, numbering is allocateId, and the releases lock is held only
 // inside claimRelease, finishRelease and restartVanishedRuns.
 //
+// No operation takes an environment: the caller's environment holds its
+// secrets, and a remote implementation would send it to the host. The local
+// implementation starts a release's test run with the environment of the
+// process that opened the board (boardsStore's `env`), on the caller's side.
+//
 // Errors are thrown as they are today: a refused move as MoveRefused (by its
 // name), a missing card as an Error whose message starts "No card ".
 //
@@ -68,7 +73,7 @@ export interface Mutated {
 // How a claimed release goes on, in the same atomic step as its claim.
 export type ReleaseNext =
 	| { finish: "failed" | "passed" | "untested" } // apply the result to its cards now
-	| { startRun: { env: Env } }; // start its background test run, with this environment
+	| { startRun: true }; // start its background test run
 
 export interface ReleaseResult {
 	release: string;
@@ -108,7 +113,7 @@ export interface BoardStore {
 	finishRelease(result: ReleaseResult, actor?: string): string | null;
 	// Starts again each run whose process has gone without a result. A line
 	// per restart.
-	restartVanishedRuns(env: Env, actor?: string): string[];
+	restartVanishedRuns(actor?: string): string[];
 
 	// Test-run logs, test-runs/<release>.log: text, or a run's output byte
 	// for byte.
@@ -136,7 +141,8 @@ export interface BoardsStore {
 	board(config: BoardConfig): BoardStore;
 }
 
-// The boards this environment reaches. Today, always the local root.
+// The boards this environment reaches. Today, always the local root, whose
+// boards keep `env` on this side to start test runs with.
 export function boardsStore(env: Env = process.env): BoardsStore {
-	return new LocalBoards(boardsRoot(env));
+	return new LocalBoards(boardsRoot(env), env);
 }
