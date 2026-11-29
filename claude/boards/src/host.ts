@@ -15,7 +15,9 @@ import { DEFAULT_PORT } from "./service-protocol.ts";
 // root and so outside anything the service serves. It is made once and kept:
 // a rerun of the setup reuses it. A token file or directory that is a
 // symlink, is another user's or is open to group or others is refused, and no
-// message ever carries the token's text.
+// message ever carries the token's text. The setup prints the file's path,
+// never the token: it runs in a Claude session, and the token must never enter
+// one, so the human reads the file in his own terminal.
 
 export const LABEL = "ai.rzem.coder-fleet.boards-serve";
 
@@ -257,7 +259,10 @@ export function setupHost(opts: SetupOptions): SetupResult {
 	const port = opts.port ?? DEFAULT_PORT;
 	const home = env.HOME;
 	if (!home?.startsWith("/")) throw new HostRefused("HOME is not set to an absolute path, so there is nowhere to put the launchd agent.");
-	const { token, created } = ensureHostToken(env);
+	// The token itself never leaves this call: the setup runs inside a Claude
+	// session, so its output names only the file the human reads it from.
+	const { created } = ensureHostToken(env);
+	const tokenFile = tokenPath(env);
 	const dir = privateDir(join(privateStateDir(env), "host"));
 	const launcher = join(dir, "boards-serve.sh");
 	const log = join(dir, "serve.log");
@@ -291,7 +296,8 @@ export function setupHost(opts: SetupOptions): SetupResult {
 		"Addresses:",
 		...(addresses.length ? addresses.map((a) => `  ${a.url}  (${a.kind}, ${a.iface})`) : ["  none found: this machine has no network address but loopback right now"]),
 		"",
-		`Token${created ? " (new)" : " (the one made before)"}: ${token}`,
+		`Token file${created ? " (a new token)" : " (the token made before)"}: ${tokenFile}`,
+		`To copy the token, run this in your own terminal, not in a Claude session: cat ${shellQuote(tokenFile)}`,
 		"",
 		`On each other machine, put one address and the token in the boards host setting, planned for ${CLIENT_SETTING_PLACEHOLDER}; CF-51.3 builds it, and nothing reads it yet.`,
 	].join("\n");
@@ -300,7 +306,11 @@ export function setupHost(opts: SetupOptions): SetupResult {
 
 const HOST_USAGE = "Usage: boards host setup [--port <port>]";
 
-export function hostMain(argv: string[], env: Env = process.env): number {
+// What a test puts in place of the machine: the binary, the platform and
+// launchctl, so the command runs whole without loading anything.
+export type HostMachine = Partial<Pick<SetupOptions, "binary" | "platform" | "launchctl" | "uid" | "addresses">>;
+
+export function hostMain(argv: string[], env: Env = process.env, machine: HostMachine = {}): number {
 	const [sub, ...rest] = argv;
 	if (sub !== "setup") throw new Error(HOST_USAGE);
 	let port = DEFAULT_PORT;
@@ -309,8 +319,9 @@ export function hostMain(argv: string[], env: Env = process.env): number {
 		if (rest[i] !== "--port" || v === undefined || !/^[0-9]+$/.test(v) || Number(v) < 1 || Number(v) > 65535) throw new Error(HOST_USAGE);
 		port = Number(v);
 	}
-	if (process.platform !== "darwin") throw new HostRefused(NOT_MACOS);
-	if (!COMPILED) throw new HostRefused("Run the setup from the boards binary (scripts/boards.sh host setup in the plugin), not from source: the launchd agent needs a binary to start.");
-	console.log(setupHost({ env, binary: process.execPath, port }).message);
+	if ((machine.platform ?? process.platform) !== "darwin") throw new HostRefused(NOT_MACOS);
+	const binary = machine.binary ?? (COMPILED ? process.execPath : undefined);
+	if (!binary) throw new HostRefused("Run the setup from the boards binary (scripts/boards.sh host setup in the plugin), not from source: the launchd agent needs a binary to start.");
+	console.log(setupHost({ ...machine, env, binary, port }).message);
 	return 0;
 }

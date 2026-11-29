@@ -367,7 +367,7 @@ The token is 32 bytes from the CSPRNG, base64url, in `$XDG_CONFIG_HOME/boards-ho
 
 ### Setting a host up
 
-`/coder-fleet:board-host`, the plugin command, runs `boards.sh host setup` once on the host (`src/host.ts`). On a machine that is not macOS it refuses and sets nothing up. On macOS it makes or reuses the token, writes the launcher and the launchd user agent, loads the agent with `launchctl bootout`, `enable` and `bootstrap` in the user's `gui/<uid>` domain, so a rerun replaces the old agent, and prints the host's addresses, each marked LAN or tailnet (100.64.0.0/10), the token, and where each client machine takes them: the boards host setting CF-51.3 builds, planned for `~/.config/boards-remote.json`, which nothing reads yet.
+`/coder-fleet:board-host`, the plugin command, runs `boards.sh host setup` once on the host (`src/host.ts`). On a machine that is not macOS it refuses and sets nothing up. On macOS it makes or reuses the token, writes the launcher and the launchd user agent, loads the agent with `launchctl bootout`, `enable` and `bootstrap` in the user's `gui/<uid>` domain, so a rerun replaces the old agent, and prints the host's addresses, each marked LAN or tailnet (100.64.0.0/10), the token file's path, a line telling the human to run `cat <path>` in his own terminal to copy the token, and where each client machine takes the address and token: the boards host setting CF-51.3 builds, planned for `~/.config/boards-remote.json`, which nothing reads yet. The setup never prints the token, on success or in any error: it runs inside a Claude session, and the token never enters one. The plugin command tells the session never to read the token file.
 
 | File | What it is |
 |---|---|

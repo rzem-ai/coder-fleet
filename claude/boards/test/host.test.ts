@@ -158,10 +158,12 @@ describe("the setup", () => {
 		]);
 	});
 
-	it("prints the LAN and tailnet addresses, the token and where each client takes them", () => {
+	it("prints the LAN and tailnet addresses, the token file and how to read it outside the session, never the token", () => {
 		expect(first.message).toContain("http://10.0.0.31:4580  (LAN, en0)");
 		expect(first.message).toContain("http://100.82.96.107:4580  (tailnet, utun4)");
-		expect(first.message).toContain(`Token (new): ${token}`);
+		expect(first.message).toContain(`Token file (a new token): ${tokenPath(env)}`);
+		expect(first.message).toContain(`run this in your own terminal, not in a Claude session: cat '${tokenPath(env)}'`);
+		expect(first.message).not.toContain(token);
 		expect(first.message).toContain("On each other machine, put one address and the token in the boards host setting");
 	});
 
@@ -169,7 +171,8 @@ describe("the setup", () => {
 		const again = recorder();
 		const second = setupHost({ env, binary: join(data, "boards-0.82.0"), port: 4590, platform: "darwin", launchctl: again.run, uid: 501, addresses: ADDRESSES });
 		expect(readHostToken(env)).toBe(token);
-		expect(second.message).toContain(`Token (the one made before): ${token}`);
+		expect(second.message).toContain(`Token file (the token made before): ${tokenPath(env)}`);
+		expect(second.message).not.toContain(token);
 		expect(second.plist).toBe(first.plist);
 		expect(readFileSync(second.launcher, "utf8")).toContain("port='4590'");
 		expect(again.calls.map((c) => c[0])).toEqual(["bootout", "enable", "bootstrap"]);
@@ -196,5 +199,46 @@ describe("the setup", () => {
 			{ url: "http://100.20.0.1:4580", kind: "LAN", iface: "en1" },
 			{ url: "http://100.82.96.107:4580", kind: "tailnet", iface: "utun4" },
 		]);
+	});
+
+	it("as a command, puts no token on stdout or stderr: a first run, a rerun, and each refusal", () => {
+		const SETUP = join(import.meta.dir, "host-setup.ts");
+		const runEnv = envIn("process");
+		const bin = join(w.root, "process-data", "bin", "boards-0.81.3");
+		const setup = (platform: string, launchctl: string) => {
+			const p = Bun.spawnSync([process.execPath, "--no-env-file", SETUP, bin, platform, launchctl], { env: runEnv as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+			return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+		};
+		const first = setup("darwin", "ok");
+		expect(first).toMatchObject({ code: 0, err: "" });
+		const token = readHostToken(runEnv);
+		expect(first.out).toContain(tokenPath(runEnv));
+		const runs = [first, setup("darwin", "ok"), setup("darwin", "fail"), setup("linux", "ok")];
+		expect(runs.map((r) => r.code)).toEqual([0, 0, 1, 1]);
+		expect(runs[2]?.err).toContain("launchctl could not load");
+		for (const r of runs) {
+			expect(r.out).not.toContain(token);
+			expect(r.err).not.toContain(token);
+		}
+		chmodSync(tokenPath(runEnv), 0o644);
+		const loose = setup("darwin", "ok");
+		expect(loose.code).toBe(1);
+		expect(loose.err).toContain("group or others");
+		expect(loose.out + loose.err).not.toContain(token);
+	}, 30_000);
+});
+
+describe("the plugin command", () => {
+	const command = readFileSync(join(import.meta.dir, "..", "..", "coder-fleet", "commands", "board-host.md"), "utf8");
+
+	it("runs host setup and nothing that would print the token", () => {
+		expect(command).toContain('"${CLAUDE_PLUGIN_ROOT}/scripts/boards.sh" host setup');
+		// Every command it tells the session to run: the launcher by its path, in backticks.
+		const runs = [...command.matchAll(/`([^`]*scripts\/boards\.sh[^`]*)`/g)].map((m) => m[1]);
+		expect(runs.length).toBeGreaterThan(0);
+		for (const r of runs) expect(r).toMatch(/host setup( --port <port>)?$/);
+		expect(command).not.toMatch(/host token/);
+		// The only cat or read of the token file it names is one it forbids.
+		for (const line of command.split("\n").filter((l) => /\bcat\b|\bread\b[^.]*token file/.test(l))) expect(line).toMatch(/never|not/i);
 	});
 });
