@@ -4,6 +4,7 @@ import { networkInterfaces } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { shellQuote } from "./board.ts";
 import { type Env, hostConfigDir, privateStateDir } from "./paths.ts";
+import { checkPrivate as checkPrivateAs, type Lstat, privateDir as privateDirAs } from "./private-files.ts";
 import { COMPILED } from "./self.ts";
 import { DEFAULT_PORT } from "./service-protocol.ts";
 
@@ -35,29 +36,15 @@ function refuse(path: string, why: string): never {
 	throw new HostRefused(`${path} ${why}, so the board service will not use it. Remove it and run the setup again.`);
 }
 
-// How the checks look at a path: lstat, which a test replaces to show a path
-// another user owns, since only root can make one.
-export type Lstat = (path: string) => ReturnType<typeof lstatSync>;
+export type { Lstat } from "./private-files.ts";
 
 // A path that is this user's own and closed to group and others.
 function checkPrivate(path: string, kind: "directory" | "file", lstat: Lstat = lstatSync): void {
-	const st = lstat(path);
-	const uid = process.getuid?.();
-	if (st.isSymbolicLink()) refuse(path, "is a symlink");
-	if (kind === "directory" ? !st.isDirectory() : !st.isFile()) refuse(path, `is not a ${kind}`);
-	if (uid !== undefined && st.uid !== uid) refuse(path, "belongs to another user");
-	if (st.mode & 0o077) refuse(path, "can be read or written by group or others");
+	checkPrivateAs(path, kind, refuse, lstat);
 }
 
 function privateDir(dir: string): string {
-	mkdirSync(dirname(dir), { recursive: true });
-	try {
-		mkdirSync(dir, { mode: 0o700 });
-	} catch (e) {
-		if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-	}
-	checkPrivate(dir, "directory");
-	return dir;
+	return privateDirAs(dir, refuse);
 }
 
 const TOKEN = /^[A-Za-z0-9_-]{43,}$/;
