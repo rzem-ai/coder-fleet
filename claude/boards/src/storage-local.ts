@@ -417,11 +417,17 @@ export class LocalStore implements BoardStore {
 	}
 
 	appendRunLog(release: string, data: string | Uint8Array, holder?: RunHolder): void {
-		if (holder) {
+		if (!holder) {
+			appendRunLogAt(this.paths.dir, release, data);
+			return;
+		}
+		// The check and the append under the releases lock that holdRun takes,
+		// so no takeover lands between them.
+		this.releasesLocked(undefined, () => {
 			const lease = this.readLease(release);
 			if (!lease || !sameHolder(lease, holder)) throw new Error(`Run ${release} is no longer held by ${holder.name} (process ${holder.pid}), so its output was not kept`);
-		}
-		appendRunLogAt(this.paths.dir, release, data);
+			appendRunLogAt(this.paths.dir, release, data);
+		});
 	}
 
 	// Null when there is no such log, a name that could not be one included.

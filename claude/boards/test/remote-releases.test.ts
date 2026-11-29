@@ -310,10 +310,11 @@ describe("a release on a board on a boards host (criterion 1)", () => {
 		expect(columnOf(id)).toBe("Released");
 	});
 
-	it("stops a runner still alive when it finds its claim taken, which records nothing and writes nothing more to the log", async () => {
+	it("stops a runner still alive when it finds its claim taken, which records nothing and writes nothing into the taker's log", async () => {
 		const id = cardIn("Done");
 		const marker = join(host.root, "let-v5-pass");
-		commitTest(a, `if [ -f '${marker}' ]; then echo b-ran; exit 0; fi; sleep 60`);
+		// Each run waits for the marker, so b's run is still going when a wakes.
+		commitTest(a, `until [ -f '${marker}' ]; do sleep 0.1; done; echo b-ran`);
 		tag(a, "v5.0.0", [id]);
 		const short = { BOARDS_RELEASE_LEASE_MS: "1500" };
 		postPush(a, "git push origin v5.0.0", short);
@@ -325,21 +326,23 @@ describe("a release on a board on a boards host (criterion 1)", () => {
 		try {
 			pull(b);
 			await Bun.sleep(1_700);
-			writeFileSync(marker, "");
 			expect(sessionStart(b)).toContain("took it over");
-			await until("v5.0.0", () => finished("v5.0.0"));
 		} finally {
 			process.kill(-pid, "SIGCONT");
 		}
-		// a wakes, finds the run b's, stops its command and exits.
+		// a wakes while b's run goes on, finds the run b's, stops its command and exits.
 		await until("a's runner to stop", () => !alive(pid), 8_000);
+		expect(board.store.runLeases().find((l) => l.release === run)).toMatchObject({ machine: idB, expired: false });
+		expect(hostLog(run)).not.toContain("records no result");
+		const was = { machine: idA, name: thisMachine(a.env).name, pid };
+		expect(() => board.store.appendRunLog(run, "late from a\n", was)).toThrow(/is no longer held by/);
+		expect(hostLog(run)).not.toContain("late from a");
+		writeFileSync(marker, "");
+		await until("v5.0.0", () => finished("v5.0.0"));
 		expect(events("test-run").filter((e) => e.run === run).map((e) => e.machine)).toEqual([idB]);
 		expect(finished("v5.0.0")).toMatchObject({ result: "passed", released: [id] });
 		expect(hostLog(run)).toContain("b-ran");
 		expect(hostLog(run)).not.toContain("records no result");
-		// And a runner that no longer holds the run is refused the log outright.
-		const was = { machine: idA, name: thisMachine(a.env).name, pid };
-		expect(() => board.store.appendRunLog(run, "late\n", was)).toThrow(/is no longer held by/);
 	}, 40_000);
 
 	it("keeps the token out of every hook's words, the host's logs and its trail", async () => {
