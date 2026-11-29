@@ -10,7 +10,6 @@ import { assertCanCreate, CLI_COMMAND, createBoard, NoBoardError, noBoardMessage
 import { createCard, deleteCard, listCards, readCard } from "./cards.ts";
 import { addItem, checklist, editItem, isListName, LIST_TITLES, LISTS, removeItem, tickItem, untickItem } from "./checklists.ts";
 import { COLUMNS } from "./columns.ts";
-import { existsSync, readFileSync } from "node:fs";
 import { addDependency, dependenciesDone, dependenciesOf, removeDependency } from "./dependencies.ts";
 import { cardHistory } from "./events.ts";
 import { moveCard, takeNext } from "./moves.ts";
@@ -131,7 +130,7 @@ export async function main(argv: string[]): Promise<number> {
 			const prefix = await ask("Id prefix for this board, a letter then up to nine letters or digits (for example XY): ");
 			if (!prefix.trim()) throw new Error("No prefix given, so no board was created");
 			const board = createBoard(cwd, prefix, process.env, "cli");
-			console.log(`\nCreated the board for ${board.config.key}, prefix ${board.config.prefix}, at ${board.paths.dir}`);
+			console.log(`\nCreated the board for ${board.config.key}, prefix ${board.config.prefix}, at ${board.store.location.dir}`);
 			return 0;
 		}
 		case "where": {
@@ -141,7 +140,7 @@ export async function main(argv: string[]): Promise<number> {
 			if (res.shadowed) console.log(`shadowed: ${res.shadowed}`);
 			if (!res.found) throw new NoBoardError(noBoardMessage(res));
 			console.log(`prefix: ${res.found.config.prefix}`);
-			console.log(`dir: ${res.found.paths.dir}`);
+			console.log(`dir: ${res.found.store.location.dir}`);
 			return 0;
 		}
 		case "new": {
@@ -271,7 +270,7 @@ export async function main(argv: string[]): Promise<number> {
 		case "history": {
 			const id = rest[0];
 			if (!id) throw new Error("history needs a card id");
-			for (const e of cardHistory(requireBoard(cwd, process.env).paths, id)) {
+			for (const e of cardHistory(requireBoard(cwd, process.env), id)) {
 				console.log([e.time, `${e.from} -> ${e.to}`, e.source, e.actor ?? "-", e.gate ? `bypassed the ${e.gate} gate` : ""].join("\t").trimEnd());
 			}
 			return 0;
@@ -285,9 +284,10 @@ export async function main(argv: string[]): Promise<number> {
 		case "run-log": {
 			const run = rest[0];
 			if (!run || !/^[A-Za-z0-9-]+$/.test(run)) throw new Error("run-log needs a run id, as `runs` prints it");
-			const log = logPath(requireBoard(cwd, process.env), run);
-			if (!existsSync(log)) throw new Error(`No log for run ${run}: ${log} does not exist`);
-			process.stdout.write(readFileSync(log, "utf8"));
+			const board = requireBoard(cwd, process.env);
+			const text = board.store.readRunLog(run);
+			if (text === null) throw new Error(`No log for run ${run}: ${logPath(board, run)} does not exist`);
+			process.stdout.write(text);
 			return 0;
 		}
 		case "web": {

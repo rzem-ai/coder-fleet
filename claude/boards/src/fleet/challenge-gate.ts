@@ -31,9 +31,10 @@
 //
 // Exit 0 pass, 1 refuse, 2 usage, 3 the close could not be made (the spec is
 // left as it was, and the caller does not build).
-import { chmodSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolveBoard } from "../resolve.ts";
+import type { BoardStore } from "../storage.ts";
 import { agentDisabled, configRead, configRoot } from "./config.ts";
 import { run } from "./proc.ts";
 
@@ -337,29 +338,14 @@ export function lint(data: Uint8Array, original: Uint8Array | null = null): stri
 
 // --- git, for run only ---------------------------------------------------------
 
-// Replace path with data through a temporary file beside it, taking the
-// spec's mode, so a failure at any point leaves the old file whole.
-function writeWhole(path: string, data: Buffer): void {
-	const tmp = join(dirname(path), `.${basename(path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
-	try {
-		writeFileSync(tmp, data, { flag: "wx", mode: 0o600 });
-		chmodSync(tmp, statSync(path).mode & 0o7777);
-		renameSync(tmp, path);
-	} catch (e) {
-		try {
-			unlinkSync(tmp);
-		} catch {}
-		throw e;
-	}
-}
-
-function findSpec(specs: string, issue: string): [string, string] | null {
+// The spec for the issue or its nearest parent that has one, read through
+// the board's store: its file name, where it is, and its bytes.
+function findSpec(store: BoardStore, issue: string): { name: string; path: string; data: Uint8Array } | null {
 	let ident = issue;
 	while (true) {
-		const path = join(specs, `${ident}.md`);
-		try {
-			if (statSync(path).isFile()) return [ident, path];
-		} catch {}
+		const name = `${ident}.md`;
+		const data = store.readDoc("specs", name);
+		if (data) return { name, path: join(store.location.specs, name), data };
 		if (!ident.includes(".")) return null;
 		ident = ident.slice(0, ident.lastIndexOf("."));
 	}
@@ -381,12 +367,12 @@ function runGate(issue: string): [number, Facts] {
 	const r = run(["git", "rev-parse", "--show-toplevel"]);
 	if (!r.ok) throw new Usage("run needs to be inside a git repository");
 	const start = r.stdout.trim();
-	let specs: string | null = null;
+	let store: BoardStore | null = null;
 	try {
 		const res = resolveBoard(start);
-		specs = res?.found ? res.found.paths.specs : null;
+		store = res?.found ? res.found.store : null;
 	} catch {}
-	const found = specs === null ? null : findSpec(specs, issue);
+	const found = store === null ? null : findSpec(store, issue);
 	if (found === null) {
 		return [
 			0,
@@ -398,8 +384,9 @@ function runGate(issue: string): [number, Facts] {
 			],
 		];
 	}
-	const [specId, path] = found;
-	const original = readFileSync(path);
+	const { name, path } = found;
+	const specId = name.slice(0, -".md".length);
+	const original = found.data;
 	const [code, verdictFacts] = verdict(original, specEditorDisabled(start));
 	let facts = verdictFacts;
 	facts.splice(2, 0, ["spec", path]);
@@ -409,7 +396,9 @@ function runGate(issue: string): [number, Facts] {
 	const sha = head.ok ? head.stdout.trim() : "";
 	try {
 		if (!SHA_RE.test(sha)) throw new Error("the repository has no commit to name");
-		writeWhole(path, closeSpec(original, sha));
+		// Replaced whole through the store, keeping the spec's mode, so a
+		// failure at any point leaves the old file as it was.
+		(store as BoardStore).writeDoc("specs", name, closeSpec(original, sha));
 	} catch (e) {
 		return [
 			3,

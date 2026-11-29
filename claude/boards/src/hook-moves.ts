@@ -48,7 +48,7 @@ export function returnStranded(board: Board, actor?: string): string[] {
 		const actions = Array.isArray(card.actions) ? card.actions : [];
 		if (!actions.length || openActions(card).length) continue;
 		try {
-			const into = cardHistory(board.paths, card.id).filter((e) => e.to === "Blocked by Human").at(-1);
+			const into = cardHistory(board, card.id).filter((e) => e.to === "Blocked by Human").at(-1);
 			if (!into || !(into.forAction === true || (into.forAction === undefined && into.source !== "web"))) continue;
 			const to = blockedFrom(board, card.id) ?? "Backlog";
 			try {
@@ -57,9 +57,9 @@ export function returnStranded(board: Board, actor?: string): string[] {
 			} catch (e) {
 				if (!(e instanceof MoveRefused)) throw e;
 				// The card's latest event already says the same: it is still stuck.
-				const last = readEvents(board.paths).filter((ev) => ev.card === card.id).at(-1);
+				const last = readEvents(board).filter((ev) => ev.card === card.id).at(-1);
 				if (last?.event === "move-skipped" && last.to === to && last.reason === e.message) continue;
-				appendEvent(board.paths, { event: "move-skipped", source: "hook", card: card.id, column: "Blocked by Human", to, reason: e.message, ...(actor ? { actor } : {}) });
+				appendEvent(board, { event: "move-skipped", source: "hook", card: card.id, column: "Blocked by Human", to, reason: e.message, ...(actor ? { actor } : {}) });
 			}
 		} catch (e) {
 			process.stderr.write(`board: could not return ${card.id} from Blocked by Human: ${(e as Error).message}\n`);
@@ -76,7 +76,7 @@ function bindable(board: Board, id: string | null, actor: string): string | null
 	const column = readCard(board, id).card.column;
 	if (column !== "Done" && column !== "Released") return id;
 	const reason = `the spawn names a card in ${column}, so the agent is bound to no card`;
-	appendEvent(board.paths, { event: "move-skipped", source: "hook", card: id, column, to: "In Progress", reason, actor });
+	appendEvent(board, { event: "move-skipped", source: "hook", card: id, column, to: "In Progress", reason, actor });
 	return null;
 }
 
@@ -147,7 +147,7 @@ export function bindAtStop(board: Board, sessionId: string, agentId: string, tra
 export function startWork(board: Board, id: string, actor?: string): void {
 	let card = readCard(board, id).card;
 	const skip = (reason: string) =>
-		appendEvent(board.paths, { event: "move-skipped", source: "hook", card: id, column: card.column, to: "In Progress", reason, ...(actor ? { actor } : {}) });
+		appendEvent(board, { event: "move-skipped", source: "hook", card: id, column: card.column, to: "In Progress", reason, ...(actor ? { actor } : {}) });
 	const open = openActions(card).length;
 	if (open) return void skip(`it has ${open} Action(s) for Human still unticked`);
 	if (card.column === "Blocked by Human") {

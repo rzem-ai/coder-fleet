@@ -29,7 +29,7 @@ export function webServer(args: string[]): Promise<never> {
 	function listen(): { server: ReturnType<typeof serveWeb>; want: ReturnType<typeof webConfig> } {
 		let want: ReturnType<typeof webConfig> | undefined;
 		try {
-			want = webConfig(board.config, board.paths.config);
+			want = webConfig(board.config, board.store.location.config);
 			// On 0.0.0.0 a fixed port is bound beside a program that holds it on
 			// 127.0.0.1 alone, which would then answer the loopback URL `web`
 			// prints, so that port must be free on loopback too.
@@ -38,7 +38,7 @@ export function webServer(args: string[]): Promise<never> {
 		} catch (e) {
 			const error =
 				want && (e as NodeJS.ErrnoException).code === "EADDRINUSE"
-					? `Port ${want.port} is already in use on this machine, so the board's web UI cannot listen on ${want.listen}:${want.port}. Free it, or change port: in ${board.paths.config}.`
+					? `Port ${want.port} is already in use on this machine, so the board's web UI cannot listen on ${want.listen}:${want.port}. Free it, or change port: in ${board.store.location.config}.`
 					: `The board's web UI could not start: ${(e as Error).message}`;
 			writeWebState(state, { pid: process.pid, port: 0, holders, error });
 			process.exit(1);

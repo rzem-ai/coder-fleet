@@ -15,7 +15,7 @@ import { cardHistory } from "./events.ts";
 import { alive, withLock, writeAtomic } from "./lock.ts";
 import { MoveRefused, moveCard, moveTargets, nextQueue, orderNext } from "./moves.ts";
 import { type Env, privateStateDir } from "./paths.ts";
-import { logPath, testRuns } from "./releases.ts";
+import { testRuns } from "./releases.ts";
 import { selfCommand } from "./self.ts";
 
 // The board's web UI: a small JSON API over the board's own functions, and
@@ -67,7 +67,7 @@ function boardView(board: Board) {
 		// The repo's name, the last part of the board's key.
 		name: board.config.key.replace(/\/\.git$/, "").split("/").at(-1) ?? board.config.prefix,
 		prefix: board.config.prefix,
-		dir: board.paths.dir,
+		dir: board.store.location.dir,
 		columns: COLUMNS,
 		cards: [...next, ...rest].map((c) => summary(board, c, ready)),
 	};
@@ -88,7 +88,7 @@ function cardView(board: Board, id: string) {
 		dod: checklist(board, card, "dod"),
 		actions: actionsOf(card).map((a, n) => ({ n, text: a.text, ticked: a.ticked === true })),
 		comments: commentsOf(card),
-		history: cardHistory(board.paths, id),
+		history: cardHistory(board, id),
 		runs: testRuns(board)
 			.filter((r) => r.cards.includes(id))
 			.map(({ release, tag, commit, state }) => ({ release, tag, commit, state })),
@@ -297,9 +297,9 @@ export function handler(board: Board, port: () => number, dist = DIST, listen: L
 			if (req.method === "GET" && cardGet) return json(cardView(board, decodeURIComponent(cardGet[1] ?? "")));
 			const log = /^\/api\/runs\/([A-Za-z0-9-]+)\/log$/.exec(url.pathname);
 			if (req.method === "GET" && log) {
-				const path = logPath(board, log[1] ?? "");
-				if (!existsSync(path)) throw new HttpError(404, `No log for run ${log[1]}`);
-				return new Response(readFileSync(path, "utf8"), { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+				const text = board.store.readRunLog(log[1] ?? "");
+				if (text === null) throw new HttpError(404, `No log for run ${log[1]}`);
+				return new Response(text, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
 			}
 			if (req.method !== "POST") throw new HttpError(404, "Not found");
 			if (!originAllowed(listen, host, req.headers.get("origin"), port())) throw new HttpError(403, "Wrong origin");
@@ -440,7 +440,7 @@ const RETIRE_WAIT_MS = 5_000;
 export function startWebUI(cwd: string, holder: number, env: Env = process.env): WebStart {
 	if (!Number.isInteger(holder) || holder <= 0 || !alive(holder)) throw new Error(`No running process ${holder} to hold the web UI open`);
 	const board = requireBoard(cwd, env);
-	const want = webConfig(board.config, board.paths.config);
+	const want = webConfig(board.config, board.store.location.config);
 	const { state, lock } = webStatePaths(board.config.prefix, env);
 	const what = `The web UI of ${board.config.prefix}`;
 	const retired = withLock(lock, what, undefined, () => {
@@ -456,7 +456,7 @@ export function startWebUI(cwd: string, holder: number, env: Env = process.env):
 		// address, and the old one would go on answering its loopback URL.
 		if (!stopped(retired)) {
 			throw new Error(
-				`The board's web UI at ${webUrl(retired.port)} is not where ${board.paths.config} says, and process ${retired.pid} serving it has not stopped within ${RETIRE_WAIT_MS / 1000} seconds of being told to. Stop it, then start the web UI again.`,
+				`The board's web UI at ${webUrl(retired.port)} is not where ${board.store.location.config} says, and process ${retired.pid} serving it has not stopped within ${RETIRE_WAIT_MS / 1000} seconds of being told to. Stop it, then start the web UI again.`,
 			);
 		}
 	}
@@ -465,14 +465,14 @@ export function startWebUI(cwd: string, holder: number, env: Env = process.env):
 		if (running && alive(running.pid)) {
 			if (!matches(running, want)) {
 				throw new Error(
-					`The board's web UI is running at ${webUrl(running.port)}, on ${running.listen ?? LOOPBACK}, not where ${board.paths.config} says, since another session started it while this one waited. Start the web UI again to restart it there.`,
+					`The board's web UI is running at ${webUrl(running.port)}, on ${running.listen ?? LOOPBACK}, not where ${board.store.location.config} says, since another session started it while this one waited. Start the web UI again to restart it there.`,
 				);
 			}
 			if (!running.holders.includes(holder)) writeWebState(state, { ...running, holders: [...running.holders, holder] });
 			return { url: webUrl(running.port), reused: true, network: networkUrls(want.listen, running.port) };
 		}
 		if (running) unlinkSync(state);
-		const self = selfCommand(["web-server", board.paths.dir, String(holder)], env as Record<string, string | undefined>);
+		const self = selfCommand(["web-server", board.store.location.dir, String(holder)], env as Record<string, string | undefined>);
 		const [program = process.execPath, ...args] = self.argv;
 		const child = spawn(program, args, {
 			detached: true,

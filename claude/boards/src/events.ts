@@ -1,9 +1,11 @@
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import type { Board } from "./board.ts";
 import type { BoardPaths } from "./paths.ts";
+import { appendEventAt, readEventsAt } from "./storage-local.ts";
 
 // The event log is one JSON object per line in events.log. Lines are only ever
 // appended, never removed or rewritten, and the log is kept forever: there is
-// no rotation. This file is the only writer and reader of it.
+// no rotation. The board's store (src/storage.ts) is the only writer and
+// reader of it.
 //
 // Every line has `time` (ISO 8601), `event` and `source`, then what the event
 // needs. A column move is
@@ -36,24 +38,25 @@ export interface MoveEvent extends LoggedEvent {
 	forAction?: true;
 }
 
-// Appends one line in a single append-mode write and returns what it wrote.
-export function appendEvent(paths: BoardPaths, ev: BoardEvent): LoggedEvent {
-	const { time, ...rest } = ev;
-	const logged: LoggedEvent = { time: time ?? new Date().toISOString(), ...rest };
-	appendFileSync(paths.events, `${JSON.stringify(logged)}\n`);
-	return logged;
+// A board's trail, through its store; or, given a board's local layout, as
+// the tests read and seed it, that directory's.
+export type Trail = Board | BoardPaths;
+
+function isBoard(t: Trail): t is Board {
+	return "store" in t;
 }
 
-export function readEvents(paths: BoardPaths): LoggedEvent[] {
-	if (!existsSync(paths.events)) return [];
-	return readFileSync(paths.events, "utf8")
-		.split("\n")
-		.filter((l) => l.trim())
-		.map((l) => JSON.parse(l) as LoggedEvent);
+// Appends one line in a single append-mode write and returns what it wrote.
+export function appendEvent(to: Trail, ev: BoardEvent): LoggedEvent {
+	return isBoard(to) ? to.store.appendEvent(ev) : appendEventAt(to, ev);
+}
+
+export function readEvents(from: Trail): LoggedEvent[] {
+	return isBoard(from) ? from.store.readEvents() : readEventsAt(from);
 }
 
 // A card's move history, oldest first: the log's card-moved lines for it, in
 // the order they were appended.
-export function cardHistory(paths: BoardPaths, id: string): MoveEvent[] {
-	return readEvents(paths).filter((e): e is MoveEvent => e.event === "card-moved" && e.card === id);
+export function cardHistory(from: Trail, id: string): MoveEvent[] {
+	return readEvents(from).filter((e): e is MoveEvent => e.event === "card-moved" && e.card === id);
 }
