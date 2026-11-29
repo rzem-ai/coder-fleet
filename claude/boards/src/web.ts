@@ -395,6 +395,15 @@ export function networkUrls(listen: Listen, port: number): string[] {
 		.flatMap((a) => (a && a.family === "IPv4" && !a.internal ? [`http://${a.address}:${port}/`] : []));
 }
 
+// Where the web UI listens for this board: as config.yml says, except that
+// for a board on a boards host it is always this machine's loopback address,
+// whatever the host's config.yml says, since the server writes with the
+// host's token and a client may be on any network.
+export function webWhere(board: Board): { listen: Listen; port: number } {
+	const want = webConfig(board.config, board.store.location.config);
+	return remoteOf(board.store) ? { ...want, listen: LOOPBACK } : want;
+}
+
 // Whether a running server listens where config.yml says. A state file from
 // before `listen:` and `port:` existed is a loopback server on a free port.
 function matches(s: WebState, want: { listen: Listen; port: number }): boolean {
@@ -453,7 +462,7 @@ const RETIRE_WAIT_MS = 5_000;
 export function startWebUI(cwd: string, holder: number, env: Env = process.env): WebStart {
 	if (!Number.isInteger(holder) || holder <= 0 || !alive(holder)) throw new Error(`No running process ${holder} to hold the web UI open`);
 	const board = requireBoard(cwd, env);
-	const want = webConfig(board.config, board.store.location.config);
+	const want = webWhere(board);
 	const { state, lock } = webStatePaths(board.config.prefix, env);
 	const what = `The web UI of ${board.config.prefix}`;
 	const retired = withLock(lock, what, undefined, () => {

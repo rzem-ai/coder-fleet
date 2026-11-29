@@ -21,7 +21,7 @@ Board writes are design section 7.
 
 ## The board's hooks
 
-`hooks.json` runs every board hook on the `boards` binary, as `"${CLAUDE_PLUGIN_ROOT}/scripts/boards.sh" hook <event>`, whose code is in `../../boards/src/hooks/`. The board lives under `~/.config/boards/<PREFIX>/`, outside the repository, so no hook commits anything; with no board for the repository the hooks do nothing and say so once per session.
+`hooks.json` runs every board hook on the `boards` binary, as `"${CLAUDE_PLUGIN_ROOT}/scripts/boards.sh" hook <event>`, whose code is in `../../boards/src/hooks/`. The board lives under `~/.config/boards/<PREFIX>/`, outside the repository, or on the boards host when this machine is set to one (`boards remote set`, "A client" in `../../boards/README.md`), so no hook commits anything; with no board for the repository the hooks do nothing and say so once per session.
 
 | Command | Event | What it does |
 |---|---|---|
@@ -142,7 +142,7 @@ Whether the hook sees a workflow's `agent()` spawn is untested, which is why `re
 
 ## Security
 
-- **There is no secret here.** The board is files under `~/.config/boards` reached by a local binary, so no hook reads a token and the installer renders none. The only network calls are the session-start binary fetch, the fast-forward's fetch and the test gate's `git ls-remote --tags origin`. **No hook ever calls `op`**, since the board needs no secret.
+- **One secret, the boards host's token, and no hook prints it.** A board on this machine is files under `~/.config/boards` reached by the local binary, with no secret. On a machine set to a boards host, every board hook reaches the host's board over HTTP with the shared token from `~/.config/boards-remote/token` (0600, refused when it is a symlink, another user's or open to others), which the `boards` binary reads and sends only in the `Authorization` header: no hook's output, log, event, card or cache carries it, and the installer renders none. The network calls are the session-start binary fetch, the fast-forward's fetch, the test gate's `git ls-remote --tags origin` and, on a client, the board's own requests to the host, each bounded so a hook stays inside its timeout while the host is down. **No hook ever calls `op`**.
 - The board is the one the repository containing the hook's `cwd` reaches, by its origin URL or its git directory's path, so a hook fired inside a coder's worktree or the main checkout writes to the same board. Its private state - each checkout's focus and each spawn's binding - is under `$XDG_STATE_HOME/coder-fleet-boards` or `~/.local/state/coder-fleet-boards`, made 0700 and refused when it is a symlink or another user's.
 
 ## Failure behaviour

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createBoard } from "../src/board.ts";
 import { createCard, readCard } from "../src/cards.ts";
@@ -24,6 +24,8 @@ const host = new World("rw-host");
 const hostEnv = { ...(host.env as Record<string, string>), XDG_STATE_HOME: join(host.root, "state") };
 const TOKEN = ensureHostToken(hostEnv).token;
 const hostBoard = createBoard(host.repo("rw", ORIGIN), "RW", hostEnv);
+// The host serves its own web UI on every address; a client never does.
+writeFileSync(hostBoard.paths?.config ?? "", `${readFileSync(hostBoard.paths?.config ?? "", "utf8").trimEnd()}\nlisten: 0.0.0.0\n`);
 
 const client = new World("rw-client");
 const env = { ...(client.env as Record<string, string>), XDG_STATE_HOME: join(client.root, "state") };
@@ -90,13 +92,14 @@ describe("the web UI on a client machine (criterion 2)", () => {
 	moveCard(hostBoard, { card: id, to: "Backlog", source: "web" });
 	hostBoard.store.appendRunLog("20261130T000000-abcd", "the run's output\n");
 
-	it("starts on this machine's loopback, from the tool and the CLI alike", () => {
+	it("starts on this machine's loopback alone, whatever the host's config.yml says, from the tool and the CLI alike", () => {
 		const r = callTool("board_web", {}, { cwd: repo, env, holder: process.pid });
 		const text = r.content.map((c) => c.text).join("\n");
 		seen.push(text);
 		expect(r.isError).toBeUndefined();
 		expect(text).toMatch(/^Started the board's web UI: http:\/\/127\.0\.0\.1:\d+\/$/);
 		web = /http:\/\/127\.0\.0\.1:\d+\//.exec(text)?.[0] ?? "";
+		expect(readWebState(webStatePaths("RW", env).state)?.listen).toBe("127.0.0.1");
 		const p = Bun.spawnSync(["bun", "--no-env-file", CLI, "web"], { cwd: repo, env: { ...env, CLAUDE_PID: String(process.pid) }, stdout: "pipe", stderr: "pipe" });
 		seen.push(p.stdout.toString(), p.stderr.toString());
 		expect(p.stdout.toString()).toStartWith(`The board's web UI is running: ${web}`);
