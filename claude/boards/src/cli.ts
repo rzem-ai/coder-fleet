@@ -14,7 +14,7 @@ import { addDependency, dependenciesDone, dependenciesOf, removeDependency } fro
 import { cardHistory } from "./events.ts";
 import { moveCard, takeNext } from "./moves.ts";
 import { appendPaperLine, listPapers, readPaper, specName, writePaper } from "./papers.ts";
-import { testRuns } from "./releases.ts";
+import { runMachine, testRuns } from "./releases.ts";
 import { resolveBoard } from "./resolve.ts";
 import { serveMcp } from "./mcp.ts";
 import { testRunner } from "./test-runner.ts";
@@ -50,7 +50,8 @@ const USAGE = `Usage: ${CLI_COMMAND} <command>, from inside the repo
   depend <ID> <on>     record that card <ID> depends on card <on>
   undepend <ID> <on>   drop that dependency
   runs                 print the board's release test runs: id, tag, commit,
-                       state and log
+                       state, log, and the machine a run on a board on a
+                       boards host runs on
   run-log <run>        print a test run's log, while it runs or after
   spec list | read <issue> | write <issue>
                        list the board's specs, print one, or write one whole
@@ -304,7 +305,7 @@ export async function main(argv: string[]): Promise<number> {
 		}
 		case "runs": {
 			for (const r of testRuns(requireBoard(cwd, process.env))) {
-				console.log([r.release, r.tag, r.commit.slice(0, 12), r.state, r.log].join("\t"));
+				console.log([r.release, r.tag, r.commit.slice(0, 12), r.state, r.log, runMachine(r)].join("\t").trimEnd());
 			}
 			return 0;
 		}
@@ -315,6 +316,10 @@ export async function main(argv: string[]): Promise<number> {
 			const text = board.store.readRunLog(run);
 			if (text === null) throw new Error(`No log for run ${run}: ${join(board.store.location.testRuns, `${run}.log`)} does not exist`);
 			process.stdout.write(text);
+			// A held run's machine, beside the log rather than in it, so the
+			// output stays the log byte for byte.
+			const info = testRuns(board).find((r) => r.release === run);
+			if (info?.machine) process.stderr.write(`Run ${run} is ${info.state} ${runMachine(info)}.\n`);
 			return 0;
 		}
 		case "spec":

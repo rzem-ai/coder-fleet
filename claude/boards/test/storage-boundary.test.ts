@@ -25,6 +25,7 @@ const FS_ALLOWED: Record<string, string> = {
 	"web.ts": "the web UI's state file and lock, in the state directory, and the built page",
 	"web-server.ts": "the web UI's state file, in the state directory",
 	"releases.ts": "a release run's temporary worktree, in the state directory",
+	"machine.ts": "this machine's id, in the state directory",
 	"resolve.ts": "the checkout's own git directory",
 	"handoff.ts": "a subagent's transcript",
 	"hooks/subagent-stop.ts": "a subagent's transcript and the re-emit counters, in the state directory",

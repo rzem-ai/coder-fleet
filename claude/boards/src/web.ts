@@ -92,7 +92,7 @@ function cardView(board: Board, id: string) {
 		history: cardHistory(board, id),
 		runs: testRuns(board)
 			.filter((r) => r.cards.includes(id))
-			.map(({ release, tag, commit, state }) => ({ release, tag, commit, state })),
+			.map(({ release, tag, commit, state, machine }) => ({ release, tag, commit, state, ...(machine ? { machine: machine.name, here: machine.here } : {}) })),
 		targets: moveTargets(board, id, "web"),
 	};
 }

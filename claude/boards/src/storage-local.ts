@@ -8,8 +8,8 @@ import type { BoardEvent, LoggedEvent, Source } from "./events.ts";
 import { withLock, writeAtomic } from "./lock.ts";
 import { applyMutation } from "./mutations.ts";
 import { type BoardPaths, boardPaths, type Env } from "./paths.ts";
-import { claimedTags, finishReleaseNow, type ReleaseEvent, releases, restartVanishedNow, startRun } from "./releases.ts";
-import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mutated, ReleaseNext, ReleaseResult } from "./storage.ts";
+import { claimedTags, finishReleaseNow, heldRunStarted, type ReleaseEvent, releases, restartVanishedNow, startRun } from "./releases.ts";
+import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mutated, ReleaseNext, ReleaseResult, RunHolder, RunLease } from "./storage.ts";
 
 // The local filesystem implementation of src/storage.ts: a board is a
 // directory under the boards root, laid out as LAYOUT in src/paths.ts says.
@@ -73,6 +73,18 @@ export interface WriteOptions {
 	// Set only for a move (src/moves.ts), the one change to a card's column.
 	// Any other write that would change it is refused.
 	columnMove?: true;
+}
+
+interface StoredLease {
+	machine: string;
+	name: string;
+	pid: number;
+	renewed: number; // ms since the epoch, this machine's clock
+	leaseMs: number;
+}
+
+function sameHolder(a: { machine: string; pid: number }, b: { machine: string; pid: number }): boolean {
+	return a.machine === b.machine && a.pid === b.pid;
 }
 
 interface Ids {
@@ -308,6 +320,11 @@ export class LocalStore implements BoardStore {
 				const outcome = next.finish === "failed" ? "failed" : "passed";
 				return { event: rel, finished: finishReleaseNow(board, rel, outcome, "", actor, undefined, next.finish === "untested") };
 			}
+			if ("runOn" in next) {
+				this.writeLease(rel.release, next.runOn, next.leaseMs);
+				this.appendEvent(heldRunStarted(board, rel, next.runOn, actor));
+				return { event: rel };
+			}
 			startRun(board, rel, this.#env, false, actor);
 			return { event: rel };
 		});
@@ -319,7 +336,79 @@ export class LocalStore implements BoardStore {
 			if (finished.has(result.release)) return null;
 			const rel = started.find((e) => e.release === result.release && e.run === result.release);
 			if (!rel) throw new Error(`No release ${result.release} waiting on a run on ${this.config.prefix}`);
-			return finishReleaseNow(board, rel, result.outcome, result.output, actor, result.reason);
+			const said = finishReleaseNow(board, rel, result.outcome, result.output, actor, result.reason);
+			this.dropLease(result.release);
+			return said;
+		});
+	}
+
+	// A held run's lease: test-runs/<release>.lease, its holder and when the
+	// holder last renewed it, by this machine's clock.
+	private leaseFile(release: string): string {
+		return join(this.paths.testRuns, `${segment(release, "run")}.lease`);
+	}
+
+	private readLease(release: string): StoredLease | null {
+		try {
+			const l = JSON.parse(readFileSync(this.leaseFile(release), "utf8")) as StoredLease;
+			return typeof l.machine === "string" && typeof l.pid === "number" && typeof l.renewed === "number" && typeof l.leaseMs === "number" ? l : null;
+		} catch {
+			return null;
+		}
+	}
+
+	private writeLease(release: string, holder: RunHolder, leaseMs: number): void {
+		mkdirSync(this.paths.testRuns, { recursive: true });
+		const lease: StoredLease = { machine: holder.machine, name: holder.name, pid: holder.pid, renewed: Date.now(), leaseMs };
+		writeAtomic(this.leaseFile(release), `${JSON.stringify(lease)}\n`);
+	}
+
+	private dropLease(release: string): void {
+		try {
+			unlinkSync(this.leaseFile(release));
+		} catch {}
+	}
+
+	holdRun(release: string, holder: RunHolder, leaseMs: number, from?: RunHolder): boolean {
+		return this.releasesLocked(undefined, (board) => {
+			const { started, finished } = releases(board);
+			const rel = started.find((e) => e.release === release && e.run === release);
+			if (!rel || finished.has(release)) return false;
+			const lease = this.readLease(release);
+			if (!lease) return false;
+			if (sameHolder(lease, holder)) {
+				this.writeLease(release, holder, leaseMs);
+				return true;
+			}
+			if (!from || !sameHolder(lease, from)) return false;
+			// Another machine's run is taken only once its lease has run out:
+			// only its own machine can tell its process has gone.
+			const elsewhere = from.machine !== holder.machine;
+			if (elsewhere && Date.now() - lease.renewed < lease.leaseMs) return false;
+			this.writeLease(release, holder, leaseMs);
+			this.appendEvent(heldRunStarted(board, rel, holder, undefined, elsewhere ? { restart: true, takenFrom: lease.name } : { restart: true }));
+			return true;
+		});
+	}
+
+	recordRun(release: string, holder: RunHolder, result: BoardEvent): LoggedEvent | null {
+		return this.releasesLocked(undefined, () => {
+			const lease = this.readLease(release);
+			if (!lease || !sameHolder(lease, holder)) return null;
+			const { time: _t, ...rest } = result;
+			return this.appendEvent({ ...rest, event: "test-run", source: "hook", run: release, release, machine: holder.machine, machineName: holder.name });
+		});
+	}
+
+	runLeases(): RunLease[] {
+		const { started, finished } = releases(this.board());
+		const now = Date.now();
+		return started.flatMap((rel) => {
+			if (rel.run !== rel.release || finished.has(rel.release)) return [];
+			const l = this.readLease(rel.release);
+			if (!l) return [];
+			const ago = Math.max(0, now - l.renewed);
+			return [{ release: rel.release, machine: l.machine, name: typeof l.name === "string" ? l.name : "unnamed", pid: l.pid, expired: ago >= l.leaseMs, renewedMsAgo: ago }];
 		});
 	}
 

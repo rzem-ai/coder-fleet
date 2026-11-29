@@ -74,7 +74,7 @@ try {
 	const releaseLines: string[] = [];
 	if (board && input.source !== "compact") {
 		try {
-			releaseLines.push(...restartVanishedRuns(board, input.session_id), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
+			releaseLines.push(...restartVanishedRuns(board, input.session_id, cwd, process.env), ...releaseCatchUp(board, cwd, process.env, input.session_id, "on-base"));
 		} catch (e) {
 			process.stderr.write(`board: the release catch-up failed: ${(e as Error).message}\n`);
 		}

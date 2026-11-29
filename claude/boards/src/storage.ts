@@ -73,10 +73,35 @@ export interface Mutated {
 	last?: boolean; // for tick-action: the tick left no action open on a card in Blocked by Human
 }
 
+// The process running a release's test run on a board on a boards host, and
+// the machine it runs on (src/machine.ts): its id, which is what is compared,
+// and its hostname, for people.
+export interface RunHolder {
+	machine: string;
+	name: string;
+	pid: number;
+}
+
+// Who holds a waiting run, as the store sees it: `expired` when the holder
+// has not renewed its lease within the lease's length, by the store's own
+// clock, so machines whose clocks differ agree on it.
+export interface RunLease {
+	release: string;
+	machine: string;
+	name: string;
+	pid: number;
+	expired: boolean;
+	renewedMsAgo: number;
+}
+
 // How a claimed release goes on, in the same atomic step as its claim.
 export type ReleaseNext =
 	| { finish: "failed" | "passed" | "untested" } // apply the result to its cards now
-	| { startRun: true }; // start its background test run
+	| { startRun: true } // start its background test run on the store's machine
+	// Its test run runs on the claiming machine, which has started `holder`
+	// already: record the run as started there, held by it, with a lease the
+	// holder renews.
+	| { runOn: RunHolder; leaseMs: number };
 
 export interface ReleaseResult {
 	release: string;
@@ -117,6 +142,19 @@ export interface BoardStore {
 	// Starts again each run whose process has gone without a result. A line
 	// per restart.
 	restartVanishedRuns(actor?: string): string[];
+
+	// A run held on a machine (ReleaseNext's runOn), each step atomic under
+	// the releases lock. holdRun renews the lease when `holder` holds it, or
+	// takes the run over from `from` when `from` still holds it and is on the
+	// holder's own machine, whose caller has seen its process gone, or its
+	// lease has run out; a take appends test-run-started. False when the run
+	// is not waiting or someone else holds it.
+	holdRun(release: string, holder: RunHolder, leaseMs: number, from?: RunHolder): boolean;
+	// Appends the run's test-run line, only while `holder` holds it; null
+	// otherwise, when another took it over.
+	recordRun(release: string, holder: RunHolder, result: BoardEvent): LoggedEvent | null;
+	// Every run waiting on a holder, with its lease.
+	runLeases(): RunLease[];
 
 	// Test-run logs, test-runs/<release>.log: text, or a run's output byte
 	// for byte.

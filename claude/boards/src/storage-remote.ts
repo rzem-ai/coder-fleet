@@ -8,7 +8,7 @@ import type { BoardEvent, LoggedEvent, Source } from "./events.ts";
 import { type Env, privateStateDir } from "./paths.ts";
 import { RemoteRefused, type RemoteSetting } from "./remote-setting.ts";
 import { decodeBytes, encodeData, isEncodedBytes, PREFIX_ROUTE, rebuildError } from "./service-protocol.ts";
-import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mutated, ReleaseNext, ReleaseResult } from "./storage.ts";
+import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mutated, ReleaseNext, ReleaseResult, RunHolder, RunLease } from "./storage.ts";
 
 // The second implementation of src/storage.ts: the boards of a boards host,
 // reached through its service (src/service.ts, protocol version 1 in
@@ -42,14 +42,15 @@ import type { BoardLocation, BoardStore, BoardsStore, CardMutation, DocKind, Mut
 // is RemoteWriteUnknown, since the host may have made it. Nothing is ever
 // written to a board's directory on this machine.
 //
-// The release operations are refused: a release's test run on a board on a
-// host is CF-51.4's, and the hooks skip it before reaching the store
-// (releaseCatchUp in src/releases.ts).
+// Releases: a release's test run on a board on a host runs on the machine
+// that claimed it (src/releases.ts), so claimRelease never asks the host to
+// start one (`startRun` is refused here), and restartVanishedRuns, which
+// judges runs by a pid on the store's machine, is never asked of the host.
 
 export class RemoteUnreachable extends Error {}
-export class RemoteWriteUnknown extends Error {}
 
-export const REMOTE_RELEASES = "Release test runs on a board served by a boards host arrive with CF-51.4, so this machine starts, restarts and finishes none for it.";
+const HELD_ONLY = "A board on a boards host runs a release's test run on the machine that claims it, so the host is never asked to start or restart one itself.";
+export class RemoteWriteUnknown extends Error {}
 
 const OFFLINE_MS = 15_000;
 const DEFAULT_CONNECT_MS = 2_000;
@@ -536,16 +537,29 @@ export class RemoteStore implements BoardStore {
 		return this.read("readEvents") as LoggedEvent[];
 	}
 
-	claimRelease(_started: BoardEvent, _next: ReleaseNext, _actor?: string): { event: LoggedEvent; finished?: string } | null {
-		throw new Error(REMOTE_RELEASES);
+	claimRelease(started: BoardEvent, next: ReleaseNext, actor?: string): { event: LoggedEvent; finished?: string } | null {
+		if ("startRun" in next) throw new Error(HELD_ONLY);
+		return this.write("claimRelease", started, next, actor ?? null) as { event: LoggedEvent; finished?: string } | null;
 	}
 
-	finishRelease(_result: ReleaseResult, _actor?: string): string | null {
-		throw new Error(REMOTE_RELEASES);
+	finishRelease(result: ReleaseResult, actor?: string): string | null {
+		return this.write("finishRelease", result, actor ?? null) as string | null;
 	}
 
 	restartVanishedRuns(_actor?: string): string[] {
-		throw new Error(REMOTE_RELEASES);
+		throw new Error(HELD_ONLY);
+	}
+
+	holdRun(release: string, holder: RunHolder, leaseMs: number, from?: RunHolder): boolean {
+		return this.write("holdRun", release, holder, leaseMs, from ?? null) as boolean;
+	}
+
+	recordRun(release: string, holder: RunHolder, result: BoardEvent): LoggedEvent | null {
+		return this.write("recordRun", release, holder, result) as LoggedEvent | null;
+	}
+
+	runLeases(): RunLease[] {
+		return this.read("runLeases") as RunLease[];
 	}
 
 	appendRunLog(release: string, data: string | Uint8Array): void {
