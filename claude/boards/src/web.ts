@@ -6,8 +6,8 @@ import { join, normalize, sep } from "node:path";
 import { actionsOf, addAction, openActions, tickAction } from "./actions.ts";
 import { type Board, requireBoard } from "./board.ts";
 import { type Card, createCard, deleteCard, editCard, listCards, readCard } from "./cards.ts";
-import { addItem, checklist, editItem, isListName, removeItem, tickItem, untickItem } from "./checklists.ts";
-import { COLUMNS } from "./columns.ts";
+import { addItem, checklist, defaultsFor, editItem, isListName, removeItem, tickItem, untickItem } from "./checklists.ts";
+import { COLUMNS, type Column, isColumn } from "./columns.ts";
 import { addComment, commentsOf } from "./comments.ts";
 import { type Listen, webConfig } from "./config.ts";
 import { dependenciesDone, dependenciesOf } from "./dependencies.ts";
@@ -51,9 +51,14 @@ export function pageBuilt(): boolean {
 	return embeddedPage !== null || existsSync(join(DIST, "index.html"));
 }
 
+// The order the page loads the columns' cards in, most important first, one
+// column at a time (CF-64), so a board on a boards host shows In Progress
+// long before Released has come.
+export const LOAD_ORDER: readonly Column[] = ["In Progress", "Next", "Blocked by Human", "Blocked", "Backlog", "Draft", "Done", "Released"];
+
 // What the board view needs of each card.
-function summary(board: Board, card: Card, ready: Set<string>) {
-	const criteria = checklist(board, card, "criteria");
+function summary(board: Board, card: Card, ready: Set<string>, defaults: string[]) {
+	const criteria = checklist(board, card, "criteria", defaults);
 	return {
 		id: card.id,
 		title: card.title,
@@ -65,19 +70,34 @@ function summary(board: Board, card: Card, ready: Set<string>) {
 	};
 }
 
+// The board's page before any card: its names, its columns, and the order
+// their cards load in. It lists no card, so it answers at once.
 function boardView(board: Board) {
-	const ready = new Set(dependenciesDone(board).map((c) => c.id));
-	const next = nextQueue(board);
-	const rest = listCards(board)
-		.map((f) => f.card)
-		.filter((c) => c.column !== "Next");
 	return {
 		// The repo's name, the last part of the board's key.
 		name: board.config.key.replace(/\/\.git$/, "").split("/").at(-1) ?? board.config.prefix,
 		prefix: board.config.prefix,
 		dir: board.store.location.dir,
 		columns: COLUMNS,
-		cards: [...next, ...rest].map((c) => summary(board, c, ready)),
+		load: LOAD_ORDER,
+		// Taken last, so it covers every read above.
+		notice: takeLastCopyNotice(),
+	};
+}
+
+// One column's cards, Next in the human's order. Whether a card is ready
+// needs every card's column, so the board is listed whole, once, and
+// config.yml read once for the criteria's defaults: two reads of the store
+// whatever the number of cards.
+function columnView(board: Board, column: string) {
+	if (!isColumn(column)) throw new HttpError(404, `No column ${column}`);
+	const cards = listCards(board).map((f) => f.card);
+	const ready = new Set(dependenciesDone(board, cards).map((c) => c.id));
+	const defaults = defaultsFor(board, "criteria");
+	const shown = column === "Next" ? nextQueue(board, cards) : cards.filter((c) => c.column === column);
+	return {
+		column,
+		cards: shown.map((c) => summary(board, c, ready, defaults)),
 		// Taken last, so it covers every read above.
 		notice: takeLastCopyNotice(),
 	};
@@ -305,6 +325,8 @@ export function handler(board: Board, port: () => number, dist = DIST, listen: L
 		takeLastCopyNotice();
 		try {
 			if (req.method === "GET" && url.pathname === "/api/board") return json(boardView(board));
+			const column = /^\/api\/columns\/([^/]+)$/.exec(url.pathname);
+			if (req.method === "GET" && column) return json(columnView(board, decodeURIComponent(column[1] ?? "")));
 			const cardGet = /^\/api\/cards\/([^/]+)$/.exec(url.pathname);
 			if (req.method === "GET" && cardGet) return json(cardView(board, decodeURIComponent(cardGet[1] ?? "")));
 			const log = /^\/api\/runs\/([A-Za-z0-9-]+)\/log$/.exec(url.pathname);

@@ -35,9 +35,10 @@ const FINISHED: readonly unknown[] = ["Done", "Released"];
 
 // Exactly the cards whose dependencies are all in Done or Released, a card
 // with none included. A dependency on a card that no longer exists is never
-// finished.
-export function dependenciesDone(board: Board): Card[] {
-	const cards = listCards(board).map((f) => f.card);
+// finished. `listed` is the board's cards when the caller has listed them
+// already, so a view that needs them for more than this lists them once.
+export function dependenciesDone(board: Board, listed?: Card[]): Card[] {
+	const cards = listed ?? listCards(board).map((f) => f.card);
 	const column = new Map(cards.map((c) => [c.id, c.column]));
 	return cards.filter((c) => dependenciesOf(c).every((d) => FINISHED.includes(column.get(d))));
 }

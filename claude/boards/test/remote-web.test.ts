@@ -113,10 +113,12 @@ describe("the web UI on a client machine (criterion 2)", () => {
 	});
 
 	it("shows the host's board, a card and a run's log", async () => {
-		const board = (await (await get("/api/board")).json()) as { prefix: string; cards: { id: string; column: string }[]; notice: string | null };
+		const board = (await (await get("/api/board")).json()) as { prefix: string; notice: string | null };
 		expect(board.prefix).toBe("RW");
-		expect(board.cards).toContainEqual(expect.objectContaining({ id, column: "Backlog" }));
 		expect(board.notice).toBeNull();
+		const backlog = (await (await get("/api/columns/Backlog")).json()) as { cards: { id: string; column: string }[]; notice: string | null };
+		expect(backlog.cards).toContainEqual(expect.objectContaining({ id, column: "Backlog" }));
+		expect(backlog.notice).toBeNull();
 		const card = (await (await get(`/api/cards/${id}`)).json()) as { title: string };
 		expect(card.title).toBe("on the host");
 		const log = await get("/api/runs/20261130T000000-abcd/log");
@@ -136,11 +138,12 @@ describe("the web UI on a client machine (criterion 2)", () => {
 
 	it("shows the last copy with its age while the host is down, and refuses writes the way the CLI does", async () => {
 		await get("/api/board");
+		await get("/api/columns/Next");
 		await get(`/api/cards/${id}`);
 		const serviceLog = await service.stop();
 		expect(serviceLog).toContain("POST /v1/boards/RW/mutateCard 200");
 		expect(serviceLog).not.toContain(TOKEN);
-		const res = await get("/api/board");
+		const res = await get("/api/columns/Next");
 		expect(res.status).toBe(200);
 		const board = (await res.json()) as { cards: { id: string; column: string }[]; notice: string };
 		expect(board.cards).toContainEqual(expect.objectContaining({ id, column: "Next" }));

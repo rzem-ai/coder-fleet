@@ -154,9 +154,9 @@ function rankOf(card: Card): number {
 	return typeof card.rank === "number" ? card.rank : Number.POSITIVE_INFINITY;
 }
 
-export function nextQueue(board: Board): Card[] {
-	return listCards(board)
-		.map((f) => f.card)
+// `listed` is the board's cards when the caller has listed them already.
+export function nextQueue(board: Board, listed?: Card[]): Card[] {
+	return (listed ?? listCards(board).map((f) => f.card))
 		.filter((c) => c.column === "Next")
 		.sort((a, b) => rankOf(a) - rankOf(b) || 0);
 }

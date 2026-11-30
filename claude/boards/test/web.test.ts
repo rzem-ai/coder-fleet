@@ -128,8 +128,25 @@ describe("the web UI's API", () => {
 			["Next", "web"],
 			["Done", "web"],
 		]);
-		const view = (await (await fetch(`${base}/api/board`)).json()) as { cards: Array<{ id: string; column: string }> };
+		const view = (await (await fetch(`${base}/api/columns/Next`)).json()) as { cards: Array<{ id: string; column: string }> };
 		expect(view.cards.find((c) => c.id === other)?.column).toBe("Next");
+	});
+
+	it("answers the board's page with no card and the order its columns load in, then each column's cards alone (CF-64)", async () => {
+		const page = (await (await fetch(`${base}/api/board`)).json()) as Record<string, unknown>;
+		expect(page.cards).toBeUndefined();
+		expect(page.load).toEqual(["In Progress", "Next", "Blocked by Human", "Blocked", "Backlog", "Draft", "Done", "Released"]);
+		expect([...(page.load as string[])].sort()).toEqual([...(page.columns as string[])].sort());
+		const lines = readEvents(board.paths).length;
+		for (const column of page.load as string[]) {
+			const r = await fetch(`${base}/api/columns/${encodeURIComponent(column)}`);
+			expect({ column, status: r.status }).toEqual({ column, status: 200 });
+			const view = (await r.json()) as { column: string; cards: Array<{ column: string }> };
+			expect(view.column).toBe(column);
+			expect(view.cards.every((c) => c.column === column)).toBe(true);
+		}
+		expect(readEvents(board.paths).length).toBe(lines);
+		expect((await fetch(`${base}/api/columns/Nowhere`)).status).toBe(404);
 	});
 
 	it("deletes a card through deleteCard, so the event log keeps a line for it, and writes nothing git status shows", async () => {

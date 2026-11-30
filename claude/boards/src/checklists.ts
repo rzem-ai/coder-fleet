@@ -50,10 +50,12 @@ function tickedDefaults(card: Card, list: ListName): string[] {
 }
 
 // What a card's list shows, numbered from 0: its own items, then the defaults.
-export function checklist(board: Board, card: Card, list: ListName): ShownItem[] {
+// `read` is the list's defaults when the caller has read them already, so a
+// view of many cards reads config.yml once rather than once a card.
+export function checklist(board: Board, card: Card, list: ListName, read?: string[]): ShownItem[] {
 	const own = ownItems(card, list).map((i, n) => ({ n, text: i.text, ticked: i.ticked === true, fromDefaults: false }));
 	const ticked = tickedDefaults(card, list);
-	const defaults = defaultsFor(board, list).map((text, i) => ({ n: own.length + i, text, ticked: ticked.includes(text), fromDefaults: true }));
+	const defaults = (read ?? defaultsFor(board, list)).map((text, i) => ({ n: own.length + i, text, ticked: ticked.includes(text), fromDefaults: true }));
 	return [...own, ...defaults];
 }
 
