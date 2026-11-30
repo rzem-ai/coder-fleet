@@ -12,7 +12,10 @@ const props = defineProps<{
   cards: CardSummary[];
   selected?: string | null;
   large?: boolean;
+  // The skeleton's lines while the column's cards have not loaded yet.
   loading?: number[];
+  // Why the column's cards did not load, the last time they were asked for.
+  failed?: string;
   hint?: boolean;
 }>();
 const emit = defineEmits<{ open: [id: string]; collapse: [] }>();
@@ -37,6 +40,8 @@ const dropNote = computed(() => {
 <template>
   <section
     :data-column="column"
+    :data-loading="loading ? '' : undefined"
+    :aria-busy="!!loading"
     class="flex min-h-0 flex-col gap-2.5 rounded-[10px] border transition-opacity"
     :class="[large ? 'p-3' : 'p-2.5', state === 'over' ? 'border-cd-accent bg-cd-accent-soft' : 'border-transparent bg-cd-rail', state === 'locked' ? 'opacity-45' : '']"
   >
@@ -44,7 +49,7 @@ const dropNote = computed(() => {
       <ColumnIcon :column="column" class="size-4" />
       <h2 class="m-0 font-semibold" :class="large ? 'text-sm' : 'text-[13px]'">{{ column }}</h2>
       <span v-if="loading" class="h-2.5 w-3.5 rounded bg-cd-selected" />
-      <span v-else class="font-mono text-xs text-cd-ink-muted">{{ cards.length }}</span>
+      <span v-else-if="!failed || cards.length" class="font-mono text-xs text-cd-ink-muted">{{ cards.length }}</span>
       <button
         type="button"
         class="ml-auto cursor-pointer rounded p-0.5 text-cd-ink-muted hover:bg-cd-selected hover:text-cd-ink"
@@ -69,8 +74,11 @@ const dropNote = computed(() => {
         </div>
       </template>
       <template v-else>
+        <div v-if="failed" role="alert" class="rounded-[10px] bg-cd-upcoming-soft px-3 py-2.5 text-xs leading-[17px] text-cd-upcoming">
+          {{ cards.length ? `Couldn't refresh ${column}, so these cards may be out of date: ${failed}` : `Couldn't load ${column}: ${failed}` }}
+        </div>
         <div
-          v-if="!cards.length && state !== 'over'"
+          v-if="!cards.length && !failed && state !== 'over'"
           class="flex items-center justify-center rounded-[10px] border border-dashed border-cd-selected px-4 text-center text-cd-ink-muted"
           :class="[hint ? 'h-30 text-xs leading-[17px]' : large ? 'h-24 text-[13px]' : 'h-22 text-xs']"
         >

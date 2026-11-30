@@ -11,14 +11,23 @@ export interface CardSummary {
   ready: boolean;
 }
 
+// The board's page before any card: GET /api/board lists none, so it
+// answers at once, and names the order the columns' cards load in.
 export interface BoardView {
   name: string;
   prefix: string;
   dir: string;
   columns: string[];
-  cards: CardSummary[];
+  load: string[];
   // The boards host's board, when this machine shows its last copy because
   // the host can't be reached: what to say, with the copy's age.
+  notice?: string | null;
+}
+
+// One column's cards, Next in the human's order.
+export interface ColumnView {
+  column: string;
+  cards: CardSummary[];
   notice?: string | null;
 }
 
@@ -90,6 +99,7 @@ async function send<T>(path: string, body?: unknown): Promise<T> {
 }
 
 export const getBoard = () => send<BoardView>('/api/board');
+export const getColumn = (column: string) => send<ColumnView>(`/api/columns/${encodeURIComponent(column)}`);
 export const getCard = (id: string) => send<CardView>(`/api/cards/${encodeURIComponent(id)}`);
 export const newCard = (title: string) => send<CardView>('/api/cards', { title });
 export const cardOp = (id: string, op: string, body: Record<string, unknown>) => send<CardView>(`/api/cards/${encodeURIComponent(id)}/${op}`, body);

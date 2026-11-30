@@ -2,7 +2,7 @@
 import { SlidersHorizontalIcon } from '@lucide/vue';
 import { useWindowSize } from '@vueuse/core';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { type BoardView, type CardSummary, type CardView, cardOp, getBoard, getCard, newCard } from './api';
+import { type BoardView, type CardSummary, type CardView, cardOp, getBoard, getCard, getColumn, newCard } from './api';
 import { drag, pressCard, swallowClick, trackPointer } from './drag';
 import { folded, setFold } from './folds';
 import BoardLane from './components/BoardLane.vue';
@@ -21,6 +21,11 @@ const COLUMNS = ['Draft', 'Backlog', 'Next', 'In Progress', 'Done', 'Released', 
 const SKELETON: Record<string, number[]> = { Backlog: [70, 45, 60], Next: [55], 'In Progress': [65], Blocked: [40], 'Blocked by Human': [75] };
 
 const board = ref<BoardView | null>(null);
+// Each column's cards once it has loaded: a column not here has not yet.
+const columnCards = ref<Record<string, CardSummary[]>>({});
+// Why a column did not load, the last time it was asked for.
+const columnFailed = ref<Record<string, string>>({});
+const notice = ref<string | null>(null);
 const detail = ref<CardView | null>(null);
 const selected = ref<string | null>(decodeURIComponent(location.hash.slice(1)) || null);
 const query = ref('');
@@ -41,13 +46,63 @@ function fail(message: string) {
   failTimer = setTimeout(() => (failure.value = ''), 8000);
 }
 
-async function load() {
+// A column's cards as they have just loaded. A card listed there is taken
+// out of any other column, where an earlier load left it before it moved.
+function place(column: string, cards: CardSummary[]) {
+  const ids = new Set(cards.map((c) => c.id));
+  const next: Record<string, CardSummary[]> = {};
+  for (const [c, list] of Object.entries(columnCards.value)) next[c] = list.filter((card) => !ids.has(card.id));
+  next[column] = cards;
+  columnCards.value = next;
+}
+
+// The board's page, then each column's cards one at a time, in the order the
+// server names (most important first), each shown as soon as it comes. A
+// column that fails says so and the rest still load. A column keeps the cards
+// it showed until its next load answers, so a refresh never blanks it.
+async function loadOnce() {
+  const notices: string[] = [];
   try {
     board.value = await getBoard();
+    if (board.value.notice) notices.push(board.value.notice);
+  } catch (e) {
+    fail((e as Error).message);
+  }
+  for (const column of board.value?.load ?? COLUMNS) {
+    try {
+      const view = await getColumn(column);
+      place(column, view.cards);
+      const { [column]: _, ...rest } = columnFailed.value;
+      columnFailed.value = rest;
+      if (view.notice) notices.push((notice.value = view.notice));
+    } catch (e) {
+      columnFailed.value = { ...columnFailed.value, [column]: (e as Error).message };
+    }
+  }
+  notice.value = notices.at(-1) ?? null;
+  try {
     if (selected.value) detail.value = await getCard(selected.value);
   } catch (e) {
     fail((e as Error).message);
   }
+}
+
+// One load at a time: a load asked for while one runs runs once more after
+// it, so the poll never piles requests up behind a slow boards host.
+let running: Promise<void> | null = null;
+let again = false;
+function load(): Promise<void> {
+  if (running) {
+    again = true;
+    return running;
+  }
+  running = (async () => {
+    do {
+      again = false;
+      await loadOnce();
+    } while (again);
+  })().finally(() => (running = null));
+  return running;
 }
 
 // The tab names the board, e.g. "FTH - fathom - boards".
@@ -68,7 +123,7 @@ function openCard(id: string) {
 
 async function changed(card: CardView) {
   detail.value = card;
-  board.value = await getBoard();
+  await load();
 }
 
 async function deleted() {
@@ -89,8 +144,8 @@ async function drop(card: CardSummary, to: string, index: number) {
 async function create(title: string) {
   try {
     const card = await newCard(title);
-    board.value = await getBoard();
     selected.value = card.id;
+    await load();
   } catch (e) {
     fail((e as Error).message);
   }
@@ -103,7 +158,7 @@ onMounted(() => {
   stopTracking = trackPointer(drop);
   // Hooks move cards while the board is open; this keeps it current.
   poll = setInterval(() => {
-    if (!drag.card && document.visibilityState === 'visible') load();
+    if (!running && !drag.card && document.visibilityState === 'visible') load();
   }, 5000);
 });
 onUnmounted(() => {
@@ -111,7 +166,12 @@ onUnmounted(() => {
   clearInterval(poll);
 });
 
-const cards = computed(() => board.value?.cards ?? []);
+const cards = computed(() => COLUMNS.flatMap((c) => columnCards.value[c] ?? []));
+// A column still loading for the first time: it has no cards to show yet,
+// and has not failed.
+const colLoading = (column: string) => !(column in columnCards.value) && !(column in columnFailed.value);
+const pending = computed(() => COLUMNS.filter(colLoading).length);
+const failedCount = computed(() => Object.keys(columnFailed.value).length);
 const waiting = computed(() => cards.value.filter((c) => c.actions.length).length);
 const visible = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -120,16 +180,17 @@ const visible = computed(() => {
   );
 });
 const inColumn = (column: string) => visible.value.filter((c) => c.column === column);
-const loading = computed(() => !board.value);
-const empty = computed(() => !!board.value && !cards.value.length);
+const loading = computed(() => pending.value > 0);
+const empty = computed(() => !loading.value && !failedCount.value && !cards.value.length);
 const summary = computed(() => {
-  if (loading.value) return 'Loading cards from ~/.config/boards';
+  if (loading.value) return `Loading cards, ${COLUMNS.length - pending.value} of ${COLUMNS.length} columns`;
   if (empty.value) return 'Nothing on the board yet';
-  return `${cards.value.length} card${cards.value.length === 1 ? '' : 's'}, ${waiting.value} need${waiting.value === 1 ? 's' : ''} you`;
+  const failed = failedCount.value ? `, ${failedCount.value} column${failedCount.value === 1 ? '' : 's'} failed to load` : '';
+  return `${cards.value.length} card${cards.value.length === 1 ? '' : 's'}, ${waiting.value} need${waiting.value === 1 ? 's' : ''} you${failed}`;
 });
 
-// A column's cards on the whole board, unfiltered, or null while it loads.
-const onBoard = (column: string) => (loading.value ? null : cards.value.filter((c) => c.column === column).length);
+// A column's cards on the whole board, unfiltered, or null until it has loaded.
+const onBoard = (column: string) => (column in columnCards.value ? (columnCards.value[column] ?? []).length : null);
 
 // Each column in view as a lane or as the design's narrow rail (src/folds.ts),
 // and the grid that lays them out.
@@ -195,19 +256,20 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
             @click.prevent="showAll(column)"
           >
             <ColumnIcon :column="column" class="size-3.5" />{{ column }}
-            <span class="font-mono text-cd-ink-muted">{{ loading ? '' : inColumn(column).length }}</span>
+            <span class="font-mono text-cd-ink-muted">{{ colLoading(column) ? '' : inColumn(column).length }}</span>
           </a>
         </div>
         <main v-if="tab === 'active'" class="flex min-h-0 grow flex-col p-4" :class="empty ? 'gap-7' : 'gap-5'">
           <div class="grid min-h-0 gap-3" :style="{ gridTemplateColumns: gridOf(activeColumns) }">
             <template v-for="c in activeColumns" :key="c.column">
-              <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="loading" @open="setFold(c.column, 'open')" />
+              <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="colLoading(c.column)" :failed="columnFailed[c.column]" @open="setFold(c.column, 'open')" />
               <BoardLane
                 v-else
                 :column="c.column"
                 :cards="inColumn(c.column)"
                 :selected="selected"
-                :loading="loading ? (SKELETON[c.column] ?? [50]) : undefined"
+                :loading="colLoading(c.column) ? (SKELETON[c.column] ?? [50]) : undefined"
+              :failed="columnFailed[c.column]"
                 :hint="empty"
                 @open="openCard"
                 @collapse="setFold(c.column, 'closed')"
@@ -220,7 +282,7 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
             <p class="m-0 max-w-[460px] text-sm leading-[21px] text-cd-ink-muted">Add a card for the first thing you want built. Or run /kickoff in a session and the fleet will turn your first idea into a card with its acceptance criteria.</p>
             <div class="mt-1 flex gap-2"><Button @click="creating = true">New card</Button></div>
           </section>
-          <section v-else-if="!loading" id="Backlog" data-column="Backlog" class="flex min-h-0 flex-col border-t border-cd-hairline pt-3.5">
+          <section v-else-if="!colLoading('Backlog')" id="Backlog" data-column="Backlog" class="flex min-h-0 flex-col border-t border-cd-hairline pt-3.5">
             <div class="mb-1.5 flex items-center gap-2">
               <ColumnIcon column="Backlog" class="size-4" />
               <h2 class="m-0 text-[13px] font-semibold">Up from Backlog</h2>
@@ -245,13 +307,14 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
         </main>
         <main v-else class="flex min-h-0 grow gap-3 overflow-x-auto p-4">
           <template v-for="c in allColumns" :key="c.column">
-            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="loading" class="w-12 shrink-0" @open="setFold(c.column, 'open')" />
+            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="colLoading(c.column)" :failed="columnFailed[c.column]" class="w-12 shrink-0" @open="setFold(c.column, 'open')" />
             <BoardLane
               v-else
               :column="c.column"
               :cards="inColumn(c.column)"
               :selected="selected"
-              :loading="loading ? (SKELETON[c.column] ?? [50]) : undefined"
+              :loading="colLoading(c.column) ? (SKELETON[c.column] ?? [50]) : undefined"
+              :failed="columnFailed[c.column]"
               class="w-[220px] shrink-0"
               @open="openCard"
               @collapse="setFold(c.column, 'closed')"
@@ -286,13 +349,14 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
           :style="{ gridTemplateColumns: gridOf(desktopColumns) }"
         >
           <template v-for="c in desktopColumns" :key="c.column">
-            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="loading" @open="setFold(c.column, 'open')" />
+            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="colLoading(c.column)" :failed="columnFailed[c.column]" @open="setFold(c.column, 'open')" />
             <BoardLane
               v-else
               :column="c.column"
               :cards="inColumn(c.column)"
               :selected="selected"
-              :loading="loading ? (SKELETON[c.column] ?? [50]) : undefined"
+              :loading="colLoading(c.column) ? (SKELETON[c.column] ?? [50]) : undefined"
+              :failed="columnFailed[c.column]"
               @open="openCard"
               @collapse="setFold(c.column, 'closed')"
             />
@@ -300,13 +364,14 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
         </main>
         <main v-else class="grid min-h-0 grow gap-4 px-6 py-5" :style="{ gridTemplateColumns: gridOf(allColumns) }">
           <template v-for="c in allColumns" :key="c.column">
-            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="loading" @open="setFold(c.column, 'open')" />
+            <ColumnRail v-if="c.rail" :column="c.column" :count="inColumn(c.column).length" :loading="colLoading(c.column)" :failed="columnFailed[c.column]" @open="setFold(c.column, 'open')" />
             <BoardLane
               v-else
               :column="c.column"
               :cards="inColumn(c.column)"
               :selected="selected"
-              :loading="loading ? (SKELETON[c.column] ?? [50]) : undefined"
+              :loading="colLoading(c.column) ? (SKELETON[c.column] ?? [50]) : undefined"
+              :failed="columnFailed[c.column]"
               large
               @open="openCard"
               @collapse="setFold(c.column, 'closed')"
@@ -320,8 +385,8 @@ const liftedPct = computed(() => (lifted.value?.criteria.total ? Math.round((100
     </template>
 
     <!-- A board on a boards host that can't be reached: the last copy, said as such, until it answers. -->
-    <div v-if="board?.notice" role="status" class="absolute top-3 left-1/2 z-40 max-w-[720px] -translate-x-1/2 rounded-[10px] bg-cd-upcoming-soft px-4 py-2 text-[13px] text-cd-upcoming shadow">
-      {{ board.notice }}
+    <div v-if="notice" role="status" class="absolute top-3 left-1/2 z-40 max-w-[720px] -translate-x-1/2 rounded-[10px] bg-cd-upcoming-soft px-4 py-2 text-[13px] text-cd-upcoming shadow">
+      {{ notice }}
     </div>
 
     <div v-if="failure" role="alert" class="absolute bottom-4 left-1/2 z-50 max-w-[640px] -translate-x-1/2 rounded-[10px] bg-cd-upcoming-soft px-4 py-3 text-[13px] text-cd-upcoming shadow-lg">
