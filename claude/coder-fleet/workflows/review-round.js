@@ -2849,7 +2849,7 @@ const BUILD_NOTE = buildPhase
 const CAP_QUESTION =
   'Ask the human one question carrying what is still open: AskUserQuestion in the session and an actionsAdd entry on card ' +
   (issue || 'the card this work belongs to') +
-  ', or under /drain the actionsAdd entry alone, parking the card on it. File no card, Polish or otherwise, to hold the findings, and run no further round until the human answers.'
+  ', or under /drain or /complete the actionsAdd entry alone, parking the card on it. File no card, Polish or otherwise, to hold the findings, and run no further round until the human answers.'
 
 // Every stop reason gets its own next step. A run that falls through to a
 // generic line is a run that tells the human nothing they did not already know.
