@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea';
 import ActivityList from './ActivityList.vue';
 import ChecklistList from './ChecklistList.vue';
 import ColumnIcon from './ColumnIcon.vue';
+import CopyId from './CopyId.vue';
 import MoveMenu from './MoveMenu.vue';
 
 // One card, open: on a laptop as its own page, on a desktop beside the
@@ -80,6 +81,7 @@ function hm(iso: string) {
       <Button variant="ghost" size="sm" @click="emit('close')"><ChevronLeftIcon />Board</Button>
       <span class="text-sm text-cd-ink-muted">/</span>
       <span class="font-mono text-[13px] text-cd-ink-muted">{{ card.id }}</span>
+      <CopyId :id="card.id" />
       <div class="grow" />
       <Button variant="ghost" size="icon" aria-label="Delete card" @click="confirming = true"><Trash2Icon /></Button>
     </header>
@@ -87,10 +89,11 @@ function hm(iso: string) {
     <div class="flex min-h-0 flex-1 flex-col overflow-y-auto *:shrink-0" :class="layout === 'page' ? 'gap-[18px] px-6 py-5' : wide ? 'gap-6 px-8 py-7' : 'gap-[18px] px-6 py-5'">
       <div class="flex flex-col gap-2.5">
         <div class="flex items-center gap-2.5">
-          <span v-if="layout !== 'page'" class="font-mono text-[13px] text-cd-ink-muted">{{ card.id }}</span>
+          <span v-if="layout !== 'page'" class="-mr-1.5 font-mono text-[13px] text-cd-ink-muted">{{ card.id }}</span>
+          <CopyId v-if="layout !== 'page'" :id="card.id" />
           <MoveMenu :column="card.column" :targets="card.targets" :small="layout === 'page'" @move="(to) => op('move', { to })" />
           <div class="flex-1" />
-          <span v-if="layout === 'page' && card.parent" class="text-xs text-cd-ink-muted">Sub-issue of {{ card.parent }}</span>
+          <span v-if="layout === 'page' && card.parent" class="inline-flex items-center gap-1 text-xs text-cd-ink-muted">Sub-issue of {{ card.parent }}<CopyId :id="card.parent" /></span>
           <Button v-if="layout !== 'page'" variant="ghost" size="icon" aria-label="Delete card" @click="confirming = true"><Trash2Icon /></Button>
           <Button v-if="layout !== 'page'" variant="ghost" size="icon" aria-label="Close details" @click="emit('close')"><XIcon /></Button>
         </div>
@@ -116,10 +119,13 @@ function hm(iso: string) {
       >
         <template v-if="card.parent">
           <dt class="font-semibold text-cd-ink-muted">Parent</dt>
-          <dd class="m-0 font-mono">{{ card.parent }}</dd>
+          <dd class="m-0 flex items-center gap-1 font-mono">{{ card.parent }}<CopyId :id="card.parent" /></dd>
         </template>
         <dt class="font-semibold text-cd-ink-muted">Depends on</dt>
-        <dd class="m-0" :class="card.dependencies.length ? 'font-mono' : ''">{{ card.dependencies.join(', ') || 'No card' }}</dd>
+        <dd v-if="card.dependencies.length" class="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono">
+          <span v-for="d in card.dependencies" :key="d" class="inline-flex items-center gap-1">{{ d }}<CopyId :id="d" /></span>
+        </dd>
+        <dd v-else class="m-0">No card</dd>
         <dt class="font-semibold text-cd-ink-muted">Updated</dt>
         <dd class="m-0">{{ new Date(card.updated).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) }}</dd>
       </dl>
@@ -189,7 +195,10 @@ function hm(iso: string) {
           <p class="m-0 text-xs text-cd-ink-muted">Adding one moves the card to Blocked by Human.</p>
           <template v-if="layout === 'page'">
             <h3 class="m-0 mt-3 text-[13px] font-semibold">Depends on</h3>
-            <p class="m-0 text-[13px]" :class="card.dependencies.length ? 'font-mono' : 'text-cd-ink-muted'">{{ card.dependencies.join(', ') || 'No card' }}</p>
+            <p v-if="card.dependencies.length" class="m-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[13px]">
+              <span v-for="d in card.dependencies" :key="d" class="inline-flex items-center gap-1">{{ d }}<CopyId :id="d" /></span>
+            </p>
+            <p v-else class="m-0 text-[13px] text-cd-ink-muted">No card</p>
           </template>
         </TabsContent>
       </Tabs>

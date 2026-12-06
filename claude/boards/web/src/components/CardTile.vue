@@ -3,6 +3,7 @@ import { computed } from 'vue';
 import type { CardSummary } from '@/api';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
+import CopyId from './CopyId.vue';
 import { drag, pressCard } from '@/drag';
 
 const props = defineProps<{ card: CardSummary; selected?: boolean; large?: boolean }>();
@@ -22,8 +23,9 @@ const lifted = computed(() => drag.started && drag.card?.id === props.card.id);
     @pointerdown="pressCard($event, card)"
     @click="emit('open', card.id)"
   >
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1">
       <span class="font-mono text-cd-ink-muted" :class="large ? 'text-xs' : 'text-[11px]'">{{ card.id }}</span>
+      <CopyId :id="card.id" class="-my-1" />
       <span v-if="finished" class="ml-auto font-semibold text-cd-logbook" :class="large ? 'text-xs' : 'text-[11px]'">{{ card.column }}</span>
     </div>
     <h3 class="m-0 font-medium" :class="[large ? 'text-sm leading-5' : 'text-[13px] leading-[18px]', finished ? 'text-cd-ink-muted' : '']">{{ card.title }}</h3>
