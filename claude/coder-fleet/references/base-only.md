@@ -2,7 +2,7 @@ The lead's body, step 5, sends you here before a landing in a project whose `.cl
 
 # Landing under push: base-only
 
-Under `push: base-only` this sequence replaces step 5's shipping list: no step pushes an item branch or opens a pull request. The base branch is the one `${CLAUDE_PLUGIN_ROOT}/references/checkouts.md` defines. The grant, the order, stopping at the first step not granted and the refusal rule are as step 5 says, and with no grant the landing is the human's. `release` unset is `off` here.
+Under `push: base-only` this sequence replaces step 5's shipping list: no step pushes an item branch or opens a pull request. The base branch is the one `${CLAUDE_PLUGIN_ROOT}/references/checkouts.md` defines. The grant, the order, stopping at the first step not granted and the refusal rule are as step 5 says, and with no grant the landing is the human's, except in a `/coder-fleet:complete` run, which grants it. `release` unset is `off` here.
 
 1. Commit on the local item branch, in the builder's worktree.
 2. Give it step 4's review, run against the item branch with the base branch as its base. A `reviewer` runs the gates in the builder's worktree at the reviewed head; there is no CI without a pull request, so that run is the round's gate result, and the round is complete without any CI result.

@@ -38,7 +38,7 @@ The installer copies a locally built native binary, or an explicitly supplied CO
 | Deterministic spec-to-card, review-round and deep-research | Not implemented |
 | Automatic builder worktrees and reviewer gate execution | Not implemented |
 | Reviewer break/use modes and progress logs | Not implemented |
-| Native goal-loop equivalent, drain, triage, ask and sweep | Not implemented |
+| Native goal-loop equivalent, drain, complete, triage, ask and sweep | Not implemented |
 | TUI fleet status, per-session web leases and stop send-back | Not implemented |
 | Board legacy helper and copied-test migration | Incomplete; legacy hook entrypoints are reference compatibility, not native integration |
 | Native binary release assets and model smoke evals | Not implemented |
