@@ -20,6 +20,7 @@ export async function copyText(text: string, clipboard: ClipboardWriter | undefi
 
 function legacyCopy(text: string): boolean {
   if (typeof document === 'undefined') return false;
+  const previous = document.activeElement;
   const area = document.createElement('textarea');
   area.value = text;
   area.setAttribute('readonly', '');
@@ -33,5 +34,6 @@ function legacyCopy(text: string): boolean {
     return false;
   } finally {
     area.remove();
+    if (previous instanceof HTMLElement) previous.focus();
   }
 }
