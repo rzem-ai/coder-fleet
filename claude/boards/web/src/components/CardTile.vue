@@ -23,8 +23,8 @@ const lifted = computed(() => drag.started && drag.card?.id === props.card.id);
     @pointerdown="pressCard($event, card)"
     @click="emit('open', card.id)"
   >
-    <div class="flex items-center gap-1">
-      <span class="font-mono text-cd-ink-muted" :class="large ? 'text-xs' : 'text-[11px]'">{{ card.id }}</span>
+    <div class="flex flex-wrap items-center gap-0.5">
+      <span class="shrink-0 font-mono whitespace-nowrap text-cd-ink-muted" :class="large ? 'text-xs' : 'text-[11px]'">{{ card.id }}</span>
       <CopyId :id="card.id" class="-my-1" />
       <span v-if="finished" class="ml-auto font-semibold text-cd-logbook" :class="large ? 'text-xs' : 'text-[11px]'">{{ card.column }}</span>
     </div>
